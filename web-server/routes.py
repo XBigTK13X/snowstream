@@ -470,6 +470,29 @@ def auth_required(router):
     ):
         return db.op.get_playlist_by_tag_id(ticket=auth_user.ticket, tag_id=tag_id)
 
+    @router.post("/playlist/watched", tags=["Tag"])
+    def set_playlist_watched(
+        auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
+        tag_id: int,
+        is_watched: bool = True,
+    ):
+        return db.op.set_playlist_watched(
+            ticket=auth_user.ticket, tag_id=tag_id, is_watched=is_watched
+        )
+
+    @router.post("/playlist/watched/toggle", tags=["Tag"])
+    def toggle_playlist_watched(
+        auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
+        tag_id: int,
+    ):
+        is_watched = db.op.get_playlist_watched(
+            ticket=auth_user.ticket, tag_id=tag_id
+        )
+        db.op.set_playlist_watched(
+            ticket=auth_user.ticket, tag_id=tag_id, is_watched=not is_watched
+        )
+        return not is_watched
+
     @router.get("/cached-text", tags=["Admin"])
     def get_cached_text_by_query(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],

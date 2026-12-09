@@ -165,3 +165,56 @@ def get_playlist_by_tag_id(ticket:dbi.dm.Ticket, tag_id:int):
         if not shows:
             shows = []
         return sorted(movies + shows,key=lambda xx: xx.release_year)
+
+
+def get_playlist_watched(ticket: dbi.dm.Ticket, tag_id: int):
+    movies = db_movie.get_movie_list_by_tag_id(ticket=ticket, tag_id=tag_id)
+    shows = db_show.get_show_list_by_tag_id(ticket=ticket, tag_id=tag_id)
+    if not movies and not shows:
+        return False
+    if movies:
+        movie_ids = [movie.id for movie in movies]
+        with dbi.session() as db:
+            watched_count = (
+                db.query(dbi.func.count(dbi.func.distinct(dbi.dm.Watched.movie_id)))
+                .filter(
+                    dbi.dm.Watched.client_device_user_id.in_(ticket.watch_group),
+                    dbi.dm.Watched.movie_id.in_(movie_ids),
+                )
+                .scalar()
+            )
+            if watched_count != len(movie_ids):
+                return False
+    for show in shows:
+        if not db_show.get_show_watched(ticket=ticket, show_id=show.id):
+            return False
+    return True
+
+
+def set_playlist_watched(ticket: dbi.dm.Ticket, tag_id: int, is_watched: bool = True):
+    movies = db_movie.get_movie_list_by_tag_id(ticket=ticket, tag_id=tag_id)
+    shows = db_show.get_show_list_by_tag_id(ticket=ticket, tag_id=tag_id)
+    if not movies and not shows:
+        return False
+    if movies:
+        movie_ids = [movie.id for movie in movies]
+        with dbi.session() as db:
+            db.query(dbi.dm.Watched).filter(
+                dbi.dm.Watched.client_device_user_id.in_(ticket.watch_group),
+                dbi.dm.Watched.movie_id.in_(movie_ids),
+            ).delete(synchronize_session=False)
+            db.query(dbi.dm.WatchProgress).filter(
+                dbi.dm.WatchProgress.client_device_user_id.in_(ticket.watch_group),
+                dbi.dm.WatchProgress.movie_id.in_(movie_ids),
+            ).delete(synchronize_session=False)
+            db.commit()
+            if is_watched:
+                movies_watched = [
+                    {"client_device_user_id": ticket.cduid, "movie_id": movie_id}
+                    for movie_id in movie_ids
+                ]
+                db.bulk_insert_mappings(dbi.dm.Watched, movies_watched)
+                db.commit()
+    for show in shows:
+        db_show.set_show_watched(ticket=ticket, show_id=show.id, is_watched=is_watched)
+    return is_watched

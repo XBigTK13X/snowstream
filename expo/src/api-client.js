@@ -430,6 +430,10 @@ export class ApiClient {
         return this.post(`/show/season/episode/watched/toggle?episode_id=${episodeId}`)
     }
 
+    togglePlaylistWatchStatus = (tagId) => {
+        return this.post(`/playlist/watched/toggle?tag_id=${tagId}`)
+    }
+
     setEpisodeWatchProgress = (episodeId, playedSeconds, durationSeconds) => {
         return this.post(`/show/season/episode/progress`, {
             show_episode_id: episodeId,
@@ -522,6 +526,9 @@ export class ApiClient {
         else if (item.model_kind === 'show_episode') {
             return this.toggleEpisodeWatchStatus(item.id)
         }
+        else if (item.model_kind === 'playlist') {
+            return this.togglePlaylistWatchStatus(item.id)
+        }
     }
 
     setItemWatchedStatus = (item, isWatched) => {
@@ -536,6 +543,9 @@ export class ApiClient {
         }
         else if (item.model_kind === 'show_episode') {
             return this.post(`/show/season/episode/watched?episode_id=${item.id}&is_watched=${isWatched}`)
+        }
+        else if (item.model_kind === 'playlist') {
+            return this.post(`/playlist/watched?tag_id=${item.id}&is_watched=${isWatched}`)
         }
     }
 
