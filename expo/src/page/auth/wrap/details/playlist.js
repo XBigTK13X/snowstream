@@ -1,7 +1,7 @@
 import { C, useAppContext } from 'snowstream'
 
 export default function PlaylistDetailsPage() {
-    const { currentRoute, navPush } = C.useSnowContext()
+    const { currentRoute, navPush, emitHubEvent } = C.useSnowContext()
     const { apiClient, routes } = useAppContext()
 
     const tagId = currentRoute.routeParams.tagId
@@ -15,15 +15,19 @@ export default function PlaylistDetailsPage() {
                 setPlaylistItems(response)
             })
         }
-    })
+    }, [playlistItems, tagId])
     if (!playlistItems) {
         return <C.Text>Loading playlist {tagName ?? ''}.</C.Text>
     }
 
     const watchAll = () => {
+        emitHubEvent('player.reset')
         return apiClient
             .getPlayingQueue({ tagId })
             .then(response => {
+                if (!response?.queue?.source || !response?.queue?.content?.length) {
+                    return
+                }
                 navPush({
                     path: routes.playingQueuePlay,
                     params: {
@@ -35,9 +39,13 @@ export default function PlaylistDetailsPage() {
     }
 
     const shuffleAll = () => {
+        emitHubEvent('player.reset')
         return apiClient
             .getPlayingQueue({ tagId, shuffle: true })
             .then(response => {
+                if (!response?.queue?.source || !response?.queue?.content?.length) {
+                    return
+                }
                 navPush({
                     path: routes.playingQueuePlay,
                     params: {
