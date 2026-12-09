@@ -11,9 +11,22 @@ const parseBoolParam = (paramValue, defaultValue) => {
     return defaultValue
 }
 
+const styles = {
+    highlightedJobButton: {
+        backgroundColor: '#2e7d32'
+    },
+    presetButton: {
+        backgroundColor: '#515ea8'
+    },
+    fieldLabel: {
+        width: 250
+    }
+}
+
 export default function ShelfEditPage() {
     const { navPush, currentRoute } = Snow.useSnowContext()
     const { apiClient, routes } = useAppContext()
+    const [highlightedJob, setHighlightedJob] = C.React.useState(null)
 
     const [form, setForm] = C.React.useState({
         episodeOrder: currentRoute.routeParams.episodeOrder ?? '',
@@ -107,9 +120,53 @@ export default function ShelfEditPage() {
         { name: 'Update Media Files', apiCall: apiClient.createJobUpdateMediaFiles },
     ]
 
+    const applyExtractScreenshotsPreset = () => {
+        setForm((prev) => ({
+            ...prev,
+            targetKind: prev.targetKind === '' || prev.targetKind === 'directory' ? '<show|season|episode>' : prev.targetKind,
+            targetId: prev.targetId === '' || prev.targetId === 'Playlist:X' ? '<id>' : prev.targetId,
+            updateImages: true,
+            updateMetadata: false,
+            updateVideos: false,
+            skipExisting: false,
+            extractOnly: true
+        }))
+        setHighlightedJob('Update Media Files')
+    }
+
+    const applyDirectoryTagPreset = () => {
+        setForm((prev) => ({
+            ...prev,
+            targetDirectory: prev.targetDirectory === '' ? '<dir>' : prev.targetDirectory,
+            targetKind: 'directory',
+            targetId: prev.targetKind === 'directory' && prev.targetId !== '' ? prev.targetId : 'Playlist:X',
+            updateImages: false,
+            updateMetadata: true,
+            updateVideos: false,
+            skipExisting: false,
+            extractOnly: false
+        }))
+        setHighlightedJob('Apply Directory Tag')
+    }
+
+    const presetButtons = [
+        { name: 'Extract Screenshots', onPress: applyExtractScreenshotsPreset },
+        { name: 'Apply Directory Tag', onPress: applyDirectoryTagPreset }
+    ]
+
+    const renderPresetItem = (item) => {
+        return <C.SnowTextButton
+            tall
+            style={styles.presetButton}
+            title={item.name}
+            onPress={item.onPress}
+        />
+    }
+
     const renderItem = (item) => {
         return <C.SnowTextButton
             tall
+            style={item.name === highlightedJob ? styles.highlightedJobButton : null}
             title={item.name}
             onPress={() => {
                 createJob(item.apiCall).then(job => {
@@ -145,20 +202,28 @@ export default function ShelfEditPage() {
                 itemsPerRow={4}
                 items={buttons}
                 renderItem={renderItem} />
+            <C.SnowBreak />
+            <C.SnowLabel>Presets</C.SnowLabel>
+            <C.SnowGrid
+                focusKey="presets"
+                itemsPerRow={4}
+                items={presetButtons}
+                renderItem={renderPresetItem} />
+            <C.SnowBreak />
             <C.SnowGrid focusKey="payload" itemsPerRow={2}>
-                <C.SnowLabel style={{ width: 250 }}>Target Directory</C.SnowLabel>
+                <C.SnowLabel style={styles.fieldLabel}>Target Directory</C.SnowLabel>
                 <C.SnowInput onValueChange={changeForm('targetDirectory')} value={form.targetDirectory} />
-                <C.SnowLabel style={{ width: 250 }}>Target Kind</C.SnowLabel>
+                <C.SnowLabel style={styles.fieldLabel}>Target Kind</C.SnowLabel>
                 <C.SnowInput onValueChange={changeForm('targetKind')} value={form.targetKind} />
-                <C.SnowLabel style={{ width: 250 }}>Target Id</C.SnowLabel>
+                <C.SnowLabel style={styles.fieldLabel}>Target Id</C.SnowLabel>
                 <C.SnowInput onValueChange={changeForm('targetId')} value={form.targetId} />
-                <C.SnowLabel style={{ width: 250 }}>Metadata Id</C.SnowLabel>
+                <C.SnowLabel style={styles.fieldLabel}>Metadata Id</C.SnowLabel>
                 <C.SnowInput onValueChange={changeForm('metadataId')} value={form.metadataId} />
-                <C.SnowLabel style={{ width: 250 }}>Metadata Source</C.SnowLabel>
+                <C.SnowLabel style={styles.fieldLabel}>Metadata Source</C.SnowLabel>
                 <C.SnowInput onValueChange={changeForm('metadataSource')} value={form.metadataSource} />
-                <C.SnowLabel style={{ width: 250 }}>Season Order</C.SnowLabel>
+                <C.SnowLabel style={styles.fieldLabel}>Season Order</C.SnowLabel>
                 <C.SnowInput onValueChange={changeForm('seasonOrder')} value={form.seasonOrder} />
-                <C.SnowLabel style={{ width: 250 }}>Episode Order</C.SnowLabel>
+                <C.SnowLabel style={styles.fieldLabel}>Episode Order</C.SnowLabel>
                 <C.SnowInput onValueChange={changeForm('episodeOrder')} value={form.episodeOrder} />
             </C.SnowGrid>
             <C.SnowGrid focusKey="underload" itemsPerRow={1}>
