@@ -455,7 +455,7 @@ def auth_required(router):
     ):
         if not auth_user.is_admin():
             return None
-        return db.delete_tag_by_id(tag_id=tag_id)
+        return db.op.delete_tag_by_id(tag_id=tag_id)
 
     @router.get("/playlist/list", tags=["Tag"])
     def get_playlist_list(
