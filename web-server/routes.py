@@ -560,8 +560,12 @@ def auth_required(router):
             if "extra" in movie.video_files[ii].kind:
                 movie.has_extras = True
                 movie.video_files[ii].is_extra = True
-            if movie.video_files[ii].version:
+            elif movie.video_files[ii].version:
                 movie.has_versions = True
+        if movie.has_versions:
+            for video_file in movie.video_files:
+                if not getattr(video_file, "is_extra", False) and not video_file.version:
+                    video_file.version = "default"
         search_query = f"reddit movies discussion {movie.name} ({movie.release_year})"
         movie.discussion_image_url, movie.discussion_url = util.search_to_base64_qrcode(
             search_query
@@ -746,6 +750,10 @@ def auth_required(router):
             episode.video_files[ii].file_index = ii
             if episode.video_files[ii].version:
                 episode.has_versions = True
+        if episode.has_versions:
+            for video_file in episode.video_files:
+                if not video_file.version:
+                    video_file.version = "default"
         anime_query = " anime" if episode.video_files[ii].info["is_anime"] else ""
         search_query = f"reddit discussion{anime_query} {episode.season.show.name} season {episode.season.season_order_counter} episode {episode.episode_order_counter}"
         episode.discussion_image_url, episode.discussion_url = (

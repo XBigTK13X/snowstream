@@ -414,14 +414,16 @@ export default function MediaTracksPage(props) {
             </C.SnowView>
         )
 
+        const nonExtraFiles = media.video_files.filter(ff => !ff.is_extra)
+        const hasVersions = nonExtraFiles.some(ff => ff.version)
         let versionTab = null
-        if (media.has_versions) {
+        if (hasVersions) {
             tabs.push('Version')
             versionTab = (
                 <C.SnowView>
                     <C.SnowDropdown
-                        options={media.video_files.filter(ff => ff.version).map((ff) => {
-                            return { name: ff.version, index: ff.file_index }
+                        options={nonExtraFiles.map((ff) => {
+                            return { name: ff.version || 'default', index: ff.file_index }
                         })}
                         onValueChange={chooseVideoFile}
                         valueIndex={videoFileIndex}
@@ -558,7 +560,7 @@ export default function MediaTracksPage(props) {
                     {videoFileRef.current?.info?.duration_seconds ? (
                         <C.SnowText center>
                             Runtime {C.util.secondsToTimestamp(videoFileRef.current?.info?.duration_seconds, true)}
-                            {mediaRef.current?.has_versions ? ` - Version [${videoFileRef.current?.version}]` : null}
+                            {hasVersions && !videoFileRef.current?.is_extra ? ` - Version [${videoFileRef.current?.version || 'default'}]` : null}
                         </C.SnowText>
                     ) : null}
                     <C.SnowGrid
