@@ -1,7 +1,9 @@
 from database.operation.db_internal import dbi
 import database.operation.movie as db_movie
 import database.operation.show as db_show
+import snow_media.nfo as nfo
 import random
+import re
 
 def get_movie_playlist_list(ticket:dbi.dm.Ticket,found_tags:dict):
     if ticket.has_shelf_restrictions() and not ticket.shelf_ids:
@@ -102,6 +104,60 @@ def get_playlist_list(ticket:dbi.dm.Ticket):
     tags = sorted(found_tags.values(),key=lambda xx:xx['name'])
     return tags
 
+def parse_release_date_parts(raw_date):
+    if not raw_date:
+        return None
+    if isinstance(raw_date, list):
+        raw_date = raw_date[0] if raw_date else None
+    if not raw_date:
+        return None
+    text = str(raw_date).strip()
+    date_match = re.match(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", text)
+    if date_match:
+        return (int(date_match.group(1)), int(date_match.group(2)), int(date_match.group(3)))
+    month_match = re.match(r"^(\d{4})[-/.](\d{1,2})$", text)
+    if month_match:
+        return (int(month_match.group(1)), int(month_match.group(2)), 0)
+    year_match = re.match(r"^(\d{4})$", text)
+    if year_match:
+        return (int(year_match.group(1)), 0, 0)
+    return None
+
+def get_item_release_date_parts(item):
+    metadata_files = getattr(item, "metadata_files", None) or []
+    ordered_metadata = sorted(
+        metadata_files,
+        key=lambda metadata_file: metadata_file.id or 0,
+    )
+    for metadata_file in ordered_metadata:
+        if "extra" in (getattr(metadata_file, "kind", None) or ""):
+            continue
+        xml_content = getattr(metadata_file, "xml_content", None)
+        if not xml_content:
+            continue
+        try:
+            nfo_dict = nfo.nfo_xml_to_dict(xml=xml_content, step_into_root=True)
+        except Exception:
+            continue
+        if not isinstance(nfo_dict, dict):
+            continue
+        for field_name in ("releasedate", "premiered"):
+            date_parts = parse_release_date_parts(nfo_dict.get(field_name))
+            if date_parts:
+                return date_parts
+    release_year = getattr(item, "release_year", None)
+    return (int(release_year) if release_year else 0, 0, 0)
+
+def get_playlist_sort_key(item):
+    year, month, day = get_item_release_date_parts(item)
+    return (
+        year,
+        month,
+        day,
+        (getattr(item, "name", None) or "").lower(),
+        getattr(item, "id", None) or 0,
+    )
+
 def get_playlist_by_tag_id(ticket:dbi.dm.Ticket, tag_id:int):
     if not ticket.is_allowed(tag_id=tag_id):
         return []
@@ -112,7 +168,7 @@ def get_playlist_by_tag_id(ticket:dbi.dm.Ticket, tag_id:int):
         shows = db_show.get_show_list_by_tag_id(ticket=ticket, tag_id=tag_id)
         if not shows:
             shows = []
-        return sorted(movies + shows,key=lambda xx: xx.release_year)
+        return sorted(movies + shows, key=get_playlist_sort_key)
 
 
 def get_playlist_watched(ticket: dbi.dm.Ticket, tag_id: int):

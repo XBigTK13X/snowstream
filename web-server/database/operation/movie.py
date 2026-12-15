@@ -117,6 +117,7 @@ def get_movie_list_by_tag_id(ticket: dbi.dm.Ticket, tag_id: int):
             .options(dbi.orm.joinedload(dbi.dm.Movie.shelf))
             .options(dbi.orm.joinedload(dbi.dm.Movie.tags))
             .options(dbi.orm.joinedload(dbi.dm.Movie.watch_count))
+            .options(dbi.orm.joinedload(dbi.dm.Movie.metadata_files))
             .order_by(dbi.dm.Movie.release_year)
             .all()
         )
