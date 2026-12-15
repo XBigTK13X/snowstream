@@ -122,6 +122,8 @@ def get_movie_list_by_tag_id(ticket: dbi.dm.Ticket, tag_id: int):
         )
         results = []
         for movie in movies:
+            if not ticket.is_allowed(shelf_id=movie.shelf.id):
+                continue
             if not ticket.is_allowed(tag_provider=movie.get_tag_ids):
                 continue
             movie = dbi.dm.set_primary_images(movie)

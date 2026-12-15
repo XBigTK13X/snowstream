@@ -21,9 +21,11 @@ def upsert_shelf(shelf: am.Shelf):
         return existing_shelf
 
 def get_shelf_list(ticket:dbi.dm.Ticket=None):
+    if ticket != None and ticket.has_shelf_restrictions() and not ticket.shelf_ids:
+        return []
     with dbi.session() as db:
         query = db.query(dbi.dm.Shelf)
-        if ticket != None and ticket.shelf_ids != None:
+        if ticket != None and ticket.has_shelf_restrictions():
             query = query.filter(dbi.dm.Shelf.id.in_(ticket.shelf_ids))
         return query.all()
 

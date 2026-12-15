@@ -35,6 +35,8 @@ def update_streamable_display(
         return get_streamable_by_id(streamable_id=streamable_id)
 
 def get_streamable_list(ticket:dbi.dm.Ticket,stream_source_id:int=None,search_query:str=None):
+    if ticket.has_stream_source_restrictions() and not ticket.stream_source_ids:
+        return []
     with dbi.session() as db:
         query = (
             db.query(dbi.dm.Streamable)
@@ -60,7 +62,7 @@ def get_streamable_list(ticket:dbi.dm.Ticket,stream_source_id:int=None,search_qu
                 u(dbi.dm.Streamable.group_display).ilike(uq),
             ))
         results = query.all()
-        if ticket.has_tag_restrictions():
+        if ticket.has_tag_restrictions() or ticket.has_stream_source_restrictions():
             filtered = []
             for result in results:
                 if ticket.is_allowed(stream_source_id=result.stream_source_id) and ticket.is_allowed(tag_provider=result.get_tag_ids):

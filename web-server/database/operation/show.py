@@ -96,6 +96,8 @@ def get_show_list_by_tag_id(ticket:dbi.dm.Ticket, tag_id:int):
         )
         results = []
         for show in shows:
+            if not ticket.is_allowed(shelf_id=show.shelf.id):
+                continue
             if not ticket.is_allowed(tag_provider=show.get_tag_ids):
                 continue
             if tag_id in show.get_tag_ids():

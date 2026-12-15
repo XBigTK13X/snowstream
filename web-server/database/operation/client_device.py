@@ -57,18 +57,20 @@ def get_ticket_by_cduid(cduid:int):
         ticket.tag_ids = [xx.tag_id for xx in ticket.tag_ids]
         if len(ticket.tag_ids) == 0:
             ticket.tag_ids = None
-        ticket.shelf_ids = (
+        shelf_rows = (
             db.query(dbi.dm.UserShelf).filter(dbi.dm.UserShelf.user_id == ticket.client.user_id).all()
         )
-        ticket.shelf_ids = [xx.shelf_id for xx in ticket.shelf_ids]
-        if len(ticket.shelf_ids) == 0:
-            ticket.shelf_ids = None
-        ticket.stream_source_ids = (
+        shelf_ids = [xx.shelf_id for xx in shelf_rows]
+        stream_source_rows = (
             db.query(dbi.dm.UserStreamSource).filter(dbi.dm.UserStreamSource.user_id == ticket.client.user_id).all()
         )
-        ticket.stream_source_ids = [xx.stream_source_id for xx in ticket.stream_source_ids]
-        if len(ticket.stream_source_ids) == 0:
+        stream_source_ids = [xx.stream_source_id for xx in stream_source_rows]
+        if len(shelf_ids) == 0 and len(stream_source_ids) == 0:
+            ticket.shelf_ids = None
             ticket.stream_source_ids = None
+        else:
+            ticket.shelf_ids = shelf_ids
+            ticket.stream_source_ids = stream_source_ids
         if isolation == 'Silent' or isolation == 'Shout':
             ticket.watch_group = [ticket.cduid]
             return ticket

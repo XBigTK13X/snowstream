@@ -12,11 +12,13 @@ def create_stream_source(stream_source: am.StreamSource):
 def get_stream_source_list(
     ticket:dbi.dm.Ticket=None,
     streamables:bool=False):
+    if ticket != None and ticket.has_stream_source_restrictions() and not ticket.stream_source_ids:
+        return []
     with dbi.session() as db:
         query = (
             db.query(dbi.dm.StreamSource)
         )
-        if ticket.has_stream_source_restrictions():
+        if ticket != None and ticket.has_stream_source_restrictions():
             query = query.filter(dbi.dm.StreamSource.id.in_(ticket.stream_source_ids))
         if streamables:
             query = query.options(

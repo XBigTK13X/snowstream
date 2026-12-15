@@ -77,6 +77,9 @@ class Ticket:
     def tag_csv(self):
         return ','.join([f'{xx}' for xx in self.tag_ids])
 
+    def shelf_csv(self):
+        return ','.join([f'{xx}' for xx in self.shelf_ids])
+
     def has_shelf_restrictions(self):
         return self.shelf_ids != None
 
