@@ -4,6 +4,17 @@ import Snow from '@snowsuite/expo-snowui'
 import CONST from '../../constant'
 import { useAppContext } from '../../app-context'
 
+const toHexByte = (value) => {
+    const clamped = Math.min(1.0, Math.max(0.0, Number(value ?? 1.0)))
+    return Math.round(clamped * 255).toString(16).padStart(2, '0')
+}
+
+const formatExoSubtitleColor = (subtitleColor) => {
+    const shadeByte = toHexByte(subtitleColor?.shade)
+    const alphaByte = toHexByte(subtitleColor?.alpha)
+    return `#${alphaByte}${shadeByte}${shadeByte}${shadeByte}`
+}
+
 export default function ExoVideoView(props) {
     const {
         sendHubData,
@@ -59,19 +70,20 @@ export default function ExoVideoView(props) {
 
     React.useEffect(() => {
         if (forwardRef.current?.runCommand && isVideoViewReady && playbackSpeed !== undefined) {
-            forwardRef.current.runCommand(`speed|${playbackSpeed}`)
+            forwardRef.current.runCommand(`speed|${playbackSpeed}`).catch(() => { })
         }
     }, [playbackSpeed, isVideoViewReady])
 
     React.useEffect(() => {
         if (forwardRef.current?.runCommand && isVideoViewReady && subtitleFontScale !== undefined) {
-            forwardRef.current.runCommand(`set|sub-scale|${subtitleFontScale}`)
+            forwardRef.current.runCommand(`set|sub-scale|${subtitleFontScale}`).catch(() => { })
         }
     }, [subtitleFontScale, isVideoViewReady])
 
     React.useEffect(() => {
         if (forwardRef.current?.runCommand && isVideoViewReady && subtitleColor) {
-            forwardRef.current.runCommand(`set|sub-color|${subtitleColor.shade}/${subtitleColor.alpha}`)
+            const hexColor = formatExoSubtitleColor(subtitleColor)
+            forwardRef.current.runCommand(`set|sub-color|${hexColor}`).catch(() => { })
         }
     }, [subtitleColor, isVideoViewReady])
 

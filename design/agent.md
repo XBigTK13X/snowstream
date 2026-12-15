@@ -59,6 +59,7 @@ Configuration lives in `web-server/settings.py` (`Config` class). Any attribute 
   - Full-screen playback (`/auth/play/*`): `episode`, `movie`, `keepsake`, `streamable`, `playing-queue`.
 - **Context & API (`expo/src/app-context.js`, `expo/src/api-client.js`, `expo/src/settings.js`)**: `AppContextProvider` manages auth state, `ApiClient` (Axios wrapper for `/api`), `clientOptions`, and `navToItem` (routes by `model_kind`). `jsconfig.json` aliases `"snowstream"` to `src/index`.
 - **Video Player (`expo/src/player/`, `expo/src/comp/snow-video-player.js`, `expo/src/comp/video/`)**: `resolvePlaybackConfig` in `player-hub.js` selects `web`, `mpv`, `exo` (used for HDR, YouTube, or `forcePlayer === 'exo'`), or `null` view, controlled via `SnowVideoControls` and `Player.Manager`.
+- **First-Party `@snowsuite` Libraries**: `@snowsuite/expo-snowui`, `@snowsuite/expo-exoplayer`, and `@snowsuite/expo-libmpv` are developed in-house. If a bug involves any of these packages, the root cause and fix may belong in the library itself rather than only in `snowstream`.
 
 ## Design Docs Index
 

@@ -91,7 +91,7 @@ export function PlayerManager(props) {
                 const current = hubRef.current.getHubState()
                 if (canShortcut(current)) {
                     hubRef.current.sendHubData((prevState) => {
-                        const nextShade = Math.min(1.0, Math.max(0.0, (prevState.subtitleColor?.shade || 1.0) - 0.15))
+                        const nextShade = Math.min(1.0, Math.max(0.0, (prevState.subtitleColor?.shade ?? 1.0) - 0.15))
                         return {
                             subtitleColor: { ...(prevState.subtitleColor || {}), shade: nextShade }
                         }

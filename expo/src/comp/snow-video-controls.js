@@ -150,7 +150,7 @@ export default function SnowVideoControls(props) {
                 title="Sub Darker"
                 onPress={() => {
                     sendHubData((prevState) => {
-                        const nextShade = Math.min(1.0, Math.max(0.0, (prevState?.subtitleColor?.shade || 1.0) - 0.15))
+                        const nextShade = Math.min(1.0, Math.max(0.0, (prevState?.subtitleColor?.shade ?? 1.0) - 0.15))
                         return {
                             subtitleColor: { ...(prevState?.subtitleColor || {}), shade: nextShade }
                         }
@@ -161,7 +161,7 @@ export default function SnowVideoControls(props) {
                 title="Sub Lighter"
                 onPress={() => {
                     sendHubData((prevState) => {
-                        const nextShade = Math.min(1.0, Math.max(0.0, (prevState?.subtitleColor?.shade || 1.0) + 0.15))
+                        const nextShade = Math.min(1.0, Math.max(0.0, (prevState?.subtitleColor?.shade ?? 1.0) + 0.15))
                         return {
                             subtitleColor: { ...(prevState?.subtitleColor || {}), shade: nextShade }
                         }
