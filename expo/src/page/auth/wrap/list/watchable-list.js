@@ -6,6 +6,7 @@ export function WatchableListPage(props) {
 
     const [shelf, setShelf] = C.React.useState(null)
     const [items, setItems] = C.React.useState(null)
+    const [reversed, setReversed] = C.React.useState(false)
 
     const shelfId = currentRoute.routeParams.shelfId
     let loadingName = currentRoute.routeParams?.shelfName ?? shelfId
@@ -89,6 +90,12 @@ export function WatchableListPage(props) {
             remoteSource = props.getRemoteSource(items[0])
         }
 
+        const toggleReverse = () => {
+            setReversed((previous) => !previous)
+        }
+
+        const displayedItems = reversed ? [...items].reverse() : items
+
         const buttons = []
         if (togglePlaylistedEnabled && props.toggleShowPlaylisted) {
             buttons.push((
@@ -105,6 +112,14 @@ export function WatchableListPage(props) {
         if (props.shuffleAll) {
             buttons.push(<C.SnowTextButton key="shuffle-all" title="Shuffle All" onPress={shuffleAll} />)
         }
+        buttons.push((
+            <C.SnowTextButton
+                key="reverse-order"
+                title={reversed ? 'Normal Order' : 'Reverse Order'}
+                selected={reversed}
+                onPress={toggleReverse}
+            />
+        ))
         if (isAdmin) {
             buttons.push((
                 <C.SnowCreateJobButton
@@ -124,7 +139,7 @@ export function WatchableListPage(props) {
                 <C.SnowGrid focusKey="admin-buttons">
                     {buttons}
                 </C.SnowGrid>
-                <Grid focusStart focusKey="watchable-items" overlayTitle={props.overlayTitle} items={items} />
+                <Grid focusStart focusKey="watchable-items" overlayTitle={props.overlayTitle} items={displayedItems} />
             </C.SnowView>
         )
     }

@@ -3,6 +3,7 @@ import PlayMediaPage from './media'
 
 export default function PlayPlayingQueuePage(props) {
     const { currentRoute, navReset, navPop, emitHubEvent } = C.useSnowContext(props)
+    const { clientOptions } = useAppContext()
 
     const [playingQueue, setPlayingQueue] = C.React.useState(null)
     const [isTransitioning, setIsTransitioning] = C.React.useState(false)
@@ -23,7 +24,8 @@ export default function PlayPlayingQueuePage(props) {
 
     const loadQueueItem = (apiClient, routeParams, deviceProfile, singleLineTitle) => {
         return apiClient.getPlayingQueue({
-            source: routeParams.playingQueueSource
+            source: routeParams.playingQueueSource,
+            deviceProfile: deviceProfile
         }).then((queueResponse) => {
             setPlayingQueue(queueResponse)
             playingQueueRef.current = queueResponse
@@ -44,7 +46,19 @@ export default function PlayPlayingQueuePage(props) {
                 : apiClient.getEpisode(entry.id, deviceProfile)
 
             return fetchEntity.then((entityResponse) => {
-                const videoFile = entityResponse.video_files[videoFileIndex] || entityResponse.video_files[0]
+                let videoFile = null
+                if (
+                    routeParams.videoFileIndex == null &&
+                    entry.video_file_id != null &&
+                    entityResponse?.video_files?.length
+                ) {
+                    videoFile = entityResponse.video_files.find(
+                        (candidate) => candidate.id === entry.video_file_id
+                    )
+                }
+                if (!videoFile) {
+                    videoFile = entityResponse.video_files[videoFileIndex] || entityResponse.video_files[0]
+                }
                 const titleSeparator = singleLineTitle ? ' - ' : '\n'
                 const itemTitle = entry.kind === 'm'
                     ? entityResponse.name
@@ -120,7 +134,8 @@ export default function PlayPlayingQueuePage(props) {
 
         return apiClient.updatePlayingQueue(
             source,
-            nextProgress
+            nextProgress,
+            clientOptions?.deviceProfile
         ).then(() => {
             queueIndexRef.current = nextProgress
             setQueueIndex(nextProgress)

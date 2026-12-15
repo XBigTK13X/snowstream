@@ -471,17 +471,20 @@ export class ApiClient {
     }
 
     getPlayingQueue = (details) => {
+        const deviceProfileQuery = details.deviceProfile
+            ? `&device_profile=${encodeURIComponent(details.deviceProfile)}`
+            : ''
         if (details.showId) {
-            return this.get(`/playing/queue?shelf_id=${details.shelfId}&show_id=${details.showId}&shuffle=${!!details.shuffle}`)
+            return this.get(`/playing/queue?shelf_id=${details.shelfId}&show_id=${details.showId}&shuffle=${!!details.shuffle}${deviceProfileQuery}`)
         }
         else if (details.seasonId) {
-            return this.get(`/playing/queue?shelf_id=${details.shelfId}&show_season_id=${details.seasonId}&shuffle=${!!details.shuffle}`)
+            return this.get(`/playing/queue?shelf_id=${details.shelfId}&show_season_id=${details.seasonId}&shuffle=${!!details.shuffle}${deviceProfileQuery}`)
         }
         else if (details.tagId) {
-            return this.get(`/playing/queue?tag_id=${details.tagId}&shuffle=${!!details.shuffle}`)
+            return this.get(`/playing/queue?tag_id=${details.tagId}&shuffle=${!!details.shuffle}${deviceProfileQuery}`)
         }
         else if (details.source) {
-            return this.get(`/playing/queue?source=${details.source}`)
+            return this.get(`/playing/queue?source=${details.source}${deviceProfileQuery}`)
         }
         else {
             util.log("Unhandled playing queue")
@@ -489,8 +492,11 @@ export class ApiClient {
         }
     }
 
-    updatePlayingQueue = (source, progress) => {
-        return this.post(`/playing/queue?source=${source}&progress=${progress}`)
+    updatePlayingQueue = (source, progress, deviceProfile) => {
+        const deviceProfileQuery = deviceProfile
+            ? `&device_profile=${encodeURIComponent(deviceProfile)}`
+            : ''
+        return this.post(`/playing/queue?source=${source}&progress=${progress}${deviceProfileQuery}`)
     }
 
     increaseShowEpisodeWatchCount = (episodeId) => {

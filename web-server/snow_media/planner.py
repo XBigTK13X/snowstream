@@ -1,4 +1,5 @@
 import snow_media
+import snow_media.device
 
 from log import log
 
@@ -21,6 +22,7 @@ class PlaybackPlan:
         self.video_requires_transcode = False
         self.audio_requires_transcode = {}
         self.audio_requires_passthrough = {}
+        self.preferred_version = None
         self.reasons = []
 
 
@@ -38,6 +40,9 @@ def create_plan(device_profile: str, snowstream_info: dict, video_kind: str = No
 
     if device.force_player:
         plan.player = device.force_player
+
+    if device.preferred_version:
+        plan.preferred_version = device.preferred_version
 
     if device.transcode.bit_rate:
         plan.transcode_bit_rate = device.transcode.bit_rate
@@ -185,3 +190,40 @@ def create_plan(device_profile: str, snowstream_info: dict, video_kind: str = No
                 'No plan needed. Device can play the media or fallback to transcode'
             )
     return plan
+
+
+def normalize_version(version: str):
+    if not version:
+        return None
+    return version.strip().strip('[]').lower()
+
+
+def select_video_file(device_profile: str, video_files: list):
+    if not video_files:
+        return None
+    device = snow_media.device.get_device(device_profile)
+    non_extra_files = [
+        video_file
+        for video_file in video_files
+        if 'extra' not in (getattr(video_file, 'kind', None) or '')
+        and not getattr(video_file, 'is_extra', False)
+    ]
+    has_versions = any(
+        getattr(video_file, 'version', None) for video_file in non_extra_files
+    )
+    preferred_version = normalize_version(device.preferred_version)
+    if has_versions and preferred_version:
+        for video_file in non_extra_files:
+            if (
+                normalize_version(getattr(video_file, 'version', None))
+                == preferred_version
+            ):
+                return video_file
+    if has_versions:
+        for video_file in non_extra_files:
+            version = normalize_version(getattr(video_file, 'version', None))
+            if not version or version == 'default':
+                return video_file
+    if non_extra_files:
+        return non_extra_files[0]
+    return video_files[0]

@@ -1,6 +1,7 @@
 from database.operation.db_internal import dbi
 
 import random
+import snow_media.planner
 import database.operation.show_episode as db_episode
 import database.operation.playlist as db_playlist
 
@@ -216,6 +217,70 @@ def split_content(csv_content):
             })
     return results
 
+
+def resolve_queue_video_files(entries: list, device_profile: str = None):
+    movie_ids = list({entry['id'] for entry in entries if entry.get('kind') == 'm'})
+    if not movie_ids:
+        return entries
+
+    video_files_by_movie = {}
+    with dbi.session() as db:
+        rows = (
+            db.query(
+                dbi.dm.MovieVideoFile.movie_id,
+                dbi.dm.VideoFile.id,
+                dbi.dm.VideoFile.kind,
+                dbi.dm.VideoFile.version,
+            )
+            .join(
+                dbi.dm.VideoFile,
+                dbi.dm.VideoFile.id == dbi.dm.MovieVideoFile.video_file_id,
+            )
+            .filter(dbi.dm.MovieVideoFile.movie_id.in_(movie_ids))
+            .all()
+        )
+        for movie_id, video_file_id, kind, version in rows:
+            video_file = dbi.dm.Stub()
+            video_file.id = video_file_id
+            video_file.kind = kind
+            video_file.version = version
+            video_files_by_movie.setdefault(movie_id, []).append(video_file)
+
+    selected_by_movie = {}
+    for movie_id, video_files in video_files_by_movie.items():
+        video_files.sort(
+            key=lambda video_file: (
+                'main_feature' not in (video_file.kind or ''),
+                'extra' in (video_file.kind or ''),
+                video_file.id or 0,
+            )
+        )
+        non_extra_files = [
+            video_file
+            for video_file in video_files
+            if 'extra' not in (video_file.kind or '')
+        ]
+        has_versions = any(video_file.version for video_file in non_extra_files)
+        selected = snow_media.planner.select_video_file(
+            device_profile=device_profile,
+            video_files=video_files,
+        )
+        if selected:
+            version = selected.version
+            if has_versions and not version:
+                version = 'default'
+            selected_by_movie[movie_id] = (selected.id, version)
+
+    for entry in entries:
+        if entry.get('kind') == 'm' and entry['id'] in selected_by_movie:
+            video_file_id, version = selected_by_movie[entry['id']]
+            entry['video_file_id'] = video_file_id
+            if version:
+                entry['version'] = version
+
+    return entries
+
+
 def get_playing_queue(
     ticket:dbi.dm.Ticket,
     shelf_id:int=None,
@@ -223,7 +288,8 @@ def get_playing_queue(
     show_season_id:int=None,
     tag_id:int=None,
     shuffle:bool=False,
-    source:str=None):
+    source:str=None,
+    device_profile:str=None):
     if source == None:
         if show_id:
             source = f'show-{show_id}'
@@ -254,7 +320,10 @@ def get_playing_queue(
             if existing.progress >= existing.length:
                 delete_playing_queue(playing_queue_id=existing.id)
             else:
-                existing.content = split_content(existing.content)
+                existing.content = resolve_queue_video_files(
+                    split_content(existing.content),
+                    device_profile=device_profile,
+                )
                 return existing
         length = 0
         queue_content = ''
@@ -292,5 +361,8 @@ def get_playing_queue(
             length=length,
             content=queue_content
         )
-        playing_queue.content = split_content(playing_queue.content)
+        playing_queue.content = resolve_queue_video_files(
+            split_content(playing_queue.content),
+            device_profile=device_profile,
+        )
         return playing_queue

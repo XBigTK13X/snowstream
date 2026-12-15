@@ -7,6 +7,7 @@ class DeviceProfile:
     def __init__(self, config):
         self.name = config["name"]
         self.force_player = config.get("force_player")
+        self.preferred_version = config.get("preferred_version")
 
         self.video = Stub()
         self.video.resolution = Stub()
@@ -70,6 +71,7 @@ device_list = [
             "hdr_ten_plus": "hard",
             "hdr_ten": "hard",
             "hdr": "hard",
+            "preferred_version": "cast",
             "streamable_decoding": "mediacodec",
             "transcode_bit_rate": "20M",
             "vp9": "hard",

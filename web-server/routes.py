@@ -931,6 +931,7 @@ def auth_required(router):
         tag_id: int = None,
         shuffle: bool = False,
         source: str = None,
+        device_profile: str = None,
     ):
         queue = db.op.get_playing_queue(
             ticket=auth_user.ticket,
@@ -939,6 +940,7 @@ def auth_required(router):
             tag_id=tag_id,
             shuffle=shuffle,
             source=source,
+            device_profile=device_profile,
         )
         kind = None
         kind_id = None
@@ -981,11 +983,16 @@ def auth_required(router):
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
         source: str,
         progress: int,
+        device_profile: str = None,
     ):
         db.op.update_playing_queue(
             ticket=auth_user.ticket, source=source, progress=progress
         )
-        return db.op.get_playing_queue(ticket=auth_user.ticket, source=source)
+        return db.op.get_playing_queue(
+            ticket=auth_user.ticket,
+            source=source,
+            device_profile=device_profile,
+        )
 
     @router.delete("/cached/text", tags=["Admin"])
     def delete_all_cached_text(
