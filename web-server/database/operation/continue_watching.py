@@ -143,10 +143,7 @@ def get_continue_watching_list(ticket: dbi.Ticket):
                         )
                     ):
                         if movie.id not in skip_movie:
-                            if movie.after_season is None or movie.after_episode is None:
-                                new_seasons.append(movie)
-                            else:
-                                new_episodes.append(movie)
+                            unwatched_movies.append(movie)
                         continue
                     if not episode or show_id in skip_episode:
                         continue

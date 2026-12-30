@@ -11,12 +11,12 @@ import database.operation.continue_watching as continue_watching
     [
         ((1, 1), [], False, "new_shows", 1),
         ((1, 3), [], False, "next_episodes", 3),
-        ((1, 5), [], False, "next_episodes", 10),
+        ((1, 5), [], False, "new_movies", 10),
         ((1, 5), [], True, "in_progress", 10),
         ((1, 5), [10], False, "next_episodes", 5),
         ((2, 1), [10], False, "new_seasons", 6),
-        (None, [], False, "next_episodes", 10),
-        (None, [10], False, "new_seasons", 11),
+        (None, [], False, "new_movies", 10),
+        (None, [10], False, "new_movies", 11),
         (None, [10, 11], False, None, None),
     ],
 )
