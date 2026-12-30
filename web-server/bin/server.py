@@ -15,8 +15,10 @@ config.validate(log)
 
 from snow_media.transcode_sessions import transcode_sessions
 from snow_media.live_relay import live_relay
+from snow_media.transcode_logs import prune_live_logs
 
 transcode_sessions.cleanup()
+prune_live_logs()
 
 transcode_sessions.register_cleanup()
 

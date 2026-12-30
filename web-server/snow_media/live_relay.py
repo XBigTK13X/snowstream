@@ -3,6 +3,7 @@ import os
 from secrets import token_urlsafe
 from threading import Event, Lock, RLock, Thread
 from time import monotonic
+from uuid import uuid4
 
 import requests
 
@@ -16,6 +17,8 @@ from snow_media.planner import create_plan
 RECONNECT_GRACE = 6
 CONNECT_TIMEOUT = 20
 DISCOVERY_TTL = 300
+FAILURE_TTL = 90
+STALL_TIMEOUT = 18
 
 
 @dataclass
@@ -28,6 +31,7 @@ class Grant:
     subtitle_index: int
     expires_at: float
     export_id: str | None = None
+    failure_reported: bool = False
     connections: set = field(default_factory=set)
 
 
@@ -55,6 +59,7 @@ class Source:
     channels: dict = field(default_factory=dict)
     grants: dict = field(default_factory=dict)
     exports: dict = field(default_factory=dict)
+    failures: dict = field(default_factory=dict)
     deleted: bool = False
     settings_saved: bool = False
     slots: int | None = None
@@ -162,13 +167,17 @@ class LiveRelay:
                         )
                     if not streamable.url or not streamable.url.startswith(("http://", "https://")):
                         raise source_failure()
-                    channel = Channel(LiveProcess(source.kind))
+                    log_name = f"live-s{source.id}-c{streamable.id}-{uuid4().hex[:10]}-ingest.log"
+                    channel = Channel(LiveProcess(source.kind, log_name))
                     state.channels[key] = channel
                     Thread(target=self.start_channel, args=(state, key, channel), daemon=True).start()
                 channel.pending += 1
         try:
             if not channel.ready.wait(max(0, deadline - monotonic())):
-                raise source_failure()
+                error = LiveError(504, "stream_source_start_timeout", "The live source did not deliver playable media in time.")
+                with state.lock:
+                    self.drop_channel(state, key, channel, error)
+                raise channel.error or error
             if channel.error:
                 raise channel.error
 
@@ -189,7 +198,9 @@ class LiveRelay:
                 else:
                     output = channel.outputs.get(output_key)
                     if not output:
-                        output = Output(LiveProcess(), plan.transcode_container)
+                        log_prefix = channel.ingest.log_name.removesuffix("-ingest.log")
+                        log_name = f"{log_prefix}-{plan.transcode_container}-{uuid4().hex[:8]}.log"
+                        output = Output(LiveProcess(log_name=log_name), plan.transcode_container)
                         channel.outputs[output_key] = output
                         Thread(
                             target=self.start_output,
@@ -202,8 +213,12 @@ class LiveRelay:
                     if export_id:
                         state.exports[export_id] = grant
                 token = grant.token
-            if not output.process.ready.wait(START_TIMEOUT) or output.process.stopped.is_set():
-                self.close(token)
+            if not output.process.ready.wait(START_TIMEOUT):
+                error = LiveError(504, "stream_output_start_timeout", "The relay did not produce a playable stream in time.")
+                with state.lock:
+                    self.drop_output(state, channel, output_key, output, error)
+                raise output.process.error or error
+            if output.process.stopped.is_set():
                 raise output.process.error or output.process.output_failure()
             with state.lock:
                 if state.grants.get(token) is not grant:
@@ -236,16 +251,18 @@ class LiveRelay:
                 feed.close()
             if ingest.input_error:
                 raise ingest.input_error
-            channel.streams, channel.info = probe_ingest(b"".join(sample))
+            channel.streams, channel.info = probe_ingest(b"".join(sample), ingest.record)
+            ingest.record(f"Input probe found {len(channel.streams)} streams")
         except LiveError as error:
             with state.lock:
-                channel.error = error
-                self.drop_channel(state, key, channel)
+                self.drop_channel(state, key, channel, error)
         finally:
             channel.ready.set()
 
     def start_output(self, state, key, channel, output_key, output, plan, audio, subtitles, audio_index, subtitle_index):
         process = output.process
+        process.open_log()
+        process.record(f"Using ingest log {channel.ingest.log_name}")
         feed = None
         caption_feed = None
         captions = None
@@ -267,8 +284,10 @@ class LiveRelay:
             if captions:
                 os.close(captions[0])
                 os.close(captions[1])
-            process.error = error if isinstance(error, LiveError) else process.output_failure()
+            process.record(f"Could not prepare the output: {error}")
+            process.error = process.annotate(error if isinstance(error, LiveError) else process.output_failure())
             self.output_exited(state, key, channel, output_key, output)
+            process.close_log()
             return
         process.start(
             command, lambda: self.output_exited(state, key, channel, output_key, output),
@@ -277,12 +296,11 @@ class LiveRelay:
 
     def channel_exited(self, state, key, channel):
         with state.lock:
-            channel.error = channel.ingest.error or source_failure()
-            self.drop_channel(state, key, channel)
+            self.drop_channel(state, key, channel, channel.ingest.error or source_failure())
 
     def output_exited(self, state, key, channel, output_key, output):
         with state.lock:
-            self.drop_output(state, channel, output_key, output)
+            self.drop_output(state, channel, output_key, output, output.process.error)
             self.prune(state, key, channel)
 
     def find_grant(self, token):
@@ -296,6 +314,8 @@ class LiveRelay:
             with state.lock:
                 grant = state.grants.get(token)
                 if grant and (grant.connections or monotonic() < grant.expires_at):
+                    if grant.output.process.error:
+                        raise grant.output.process.error
                     if loop is None:
                         return grant, None
                     subscription = grant.output.process.fanout.subscribe(loop)
@@ -304,7 +324,20 @@ class LiveRelay:
                         grant.expires_at = float("inf")
                         return grant, subscription
                     raise LiveError(503, "stream_reconnect_pending", "The live stream is waiting for a keyframe.")
+                failure = state.failures.get(token)
+                if failure and monotonic() < failure[0]:
+                    raise failure[1]
         raise LiveError(404, "stream_grant_expired", "This live playback session has expired.")
+
+    def report_player_failure(self, token, player, message):
+        state = self.find_grant(token)
+        if state:
+            with state.lock:
+                grant = state.grants.get(token)
+                if grant and not grant.failure_reported:
+                    grant.failure_reported = True
+                    report = " ".join(f"{player}: {message}".split())
+                    grant.output.process.record(f"Client playback failure ({report})")
 
     def disconnect(self, grant, subscription):
         subscription.close()
@@ -335,20 +368,24 @@ class LiveRelay:
             subscription.close()
         grant.connections.clear()
 
-    def drop_output(self, state, channel, key, output):
+    def drop_output(self, state, channel, key, output, error=None):
         if channel.outputs.get(key) is output:
             channel.outputs.pop(key)
-            output.process.stop()
+            output.process.stop(error)
+            if error:
+                error = output.process.annotate(error)
             for grant in list(output.grants.values()):
+                if error:
+                    state.failures[grant.token] = (monotonic() + FAILURE_TTL, error)
                 self.drop_grant(state, grant)
 
-    def drop_channel(self, state, key, channel):
+    def drop_channel(self, state, key, channel, error=None):
         if state.channels.get(key) is channel:
             state.channels.pop(key)
-            channel.error = channel.error or source_failure()
-            channel.ingest.stop()
+            channel.error = channel.ingest.annotate(error or source_failure())
+            channel.ingest.stop(error)
             for output_key, output in list(channel.outputs.items()):
-                self.drop_output(state, channel, output_key, output)
+                self.drop_output(state, channel, output_key, output, channel.error if error else None)
             channel.ready.set()
 
     def prune(self, state, key, channel):
@@ -372,13 +409,18 @@ class LiveRelay:
             now = monotonic()
             for state in sources:
                 with state.lock:
+                    state.failures = {
+                        token: failure for token, failure in state.failures.items() if failure[0] > now
+                    }
                     for key, channel in list(state.channels.items()):
-                        if now - channel.ingest.last_data > START_TIMEOUT:
-                            self.drop_channel(state, key, channel)
+                        if channel.ready.is_set() and now - channel.ingest.last_data > STALL_TIMEOUT:
+                            error = LiveError(504, "stream_source_stalled", "The live source stopped sending media.")
+                            self.drop_channel(state, key, channel, error)
                             continue
                         for output_key, output in list(channel.outputs.items()):
-                            if now - output.process.last_data > START_TIMEOUT:
-                                self.drop_output(state, channel, output_key, output)
+                            if output.process.ready.is_set() and now - output.process.last_data > STALL_TIMEOUT:
+                                error = LiveError(504, "stream_output_stalled", "The relay stopped producing media for this player.")
+                                self.drop_output(state, channel, output_key, output, error)
                                 continue
                             for grant in list(output.grants.values()):
                                 if grant.connections:

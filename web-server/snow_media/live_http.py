@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from fastapi import HTTPException, Request, Response, Security
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from jose import JWTError, jwt
+from pydantic import BaseModel, Field
 
 from auth import create_access_token, get_current_user
 from db import db
@@ -13,6 +14,11 @@ from settings import config
 from snow_media.device import default_device
 from snow_media.live_pipeline import LIVE_KINDS, MEDIA_TYPES, LiveError
 from snow_media.live_relay import live_relay
+
+
+class LivePlayerFailure(BaseModel):
+    message: str = Field(max_length=500)
+    player: str = Field(max_length=24)
 
 
 def allowed_streamable(ticket, streamable_id):
@@ -69,6 +75,7 @@ def live_playback(streamable, device_profile, player_kind, audio_index=None, sub
         "transcode_url": url,
         "live": True,
         "live_grant": grant.token,
+        "live_log_name": grant.output.process.log_name,
         "plan": grant.plan,
         "tracks": grant.tracks,
         "audio_index": grant.audio_index,
@@ -180,6 +187,19 @@ def register_live_http(router):
             return await serve_stream(request, grant)
         except LiveError as error:
             raise HTTPException(status_code=error.status, detail=error.detail) from error
+
+    @router.get("/live/status", tags=["Unauthed Video"])
+    def live_status(grant: str):
+        try:
+            live_relay.get_grant(grant)
+        except LiveError as error:
+            raise HTTPException(status_code=error.status, detail=error.detail) from error
+        return True
+
+    @router.post("/live/failure", tags=["Unauthed Video"])
+    def report_live_failure(grant: str, failure: LivePlayerFailure):
+        live_relay.report_player_failure(grant, failure.player, failure.message)
+        return True
 
     @router.delete("/live/stream", tags=["Unauthed Video"])
     def stop_live(grant: str):

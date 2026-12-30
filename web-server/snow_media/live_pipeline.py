@@ -9,12 +9,13 @@ from time import monotonic
 
 from snow_media.live_fanout import CLUSTER, LiveFanout, read_live_elements, starts_with_keyframe
 from snow_media.transcode_cli import get_dialect
+from snow_media.transcode_logs import LiveTranscodeLog
 
 
 LIVE_KINDS = {"HdHomeRun", "IptvM3u"}
 MEDIA_TYPES = {"matroska": "video/x-matroska", "webm": "video/webm"}
 START_TIMEOUT = 25
-IO_TIMEOUT = 15
+IO_TIMEOUT = 8
 TEXT_SUBTITLES = {"ass", "eia_608", "mov_text", "ssa", "subrip", "text", "webvtt"}
 MATROSKA_SUBTITLES = TEXT_SUBTITLES | {"dvb_subtitle", "dvd_subtitle", "hdmv_pgs_subtitle"}
 
@@ -39,9 +40,18 @@ def missing_ac4_decoder():
 
 
 def ingest_command(url):
+    reconnect_options = []
+    if url.partition("?")[0].partition("#")[0].lower().endswith(".m3u8"):
+        reconnect_options = [
+            "-seg_max_retry", "2",
+            "-reconnect_on_http_error", "408,429,500,502,503,504",
+        ]
     return [
-        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning",
+        "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "info",
         "-rw_timeout", str(IO_TIMEOUT * 1000000),
+        "-reconnect", "1", "-reconnect_streamed", "1",
+        "-reconnect_on_network_error", "1", "-reconnect_delay_max", "3",
+        *reconnect_options,
         "-protocol_whitelist", "http,https,tcp,tls,crypto",
         "-probesize", "5000000", "-analyzeduration", "3000000",
         "-i", url,
@@ -59,7 +69,7 @@ def live_muxer(container):
     ]
 
 
-def probe_ingest(sample):
+def probe_ingest(sample, record=None):
     try:
         probe = subprocess.run(
             [
@@ -72,6 +82,11 @@ def probe_ingest(sample):
         streams = metadata["streams"]
         video = next(track for track in streams if track["codec_type"] == "video")
     except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:
+        if record:
+            stderr = getattr(error, "stderr", None)
+            record(f"Input probe failed: {type(error).__name__}")
+            if stderr:
+                record(stderr.decode(errors="replace"))
         raise source_failure() from error
 
     video_format = {"h264": "avc", "h265": "hevc"}.get(video["codec_name"], video["codec_name"])
@@ -165,7 +180,7 @@ def output_command(plan, audio, subtitles, audio_index, subtitle_index, caption_
     if not video or (audio and not audio_codec):
         raise LiveError(422, "stream_output_unsupported", "The configured FFmpeg dialect cannot encode this device profile.")
 
-    command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "warning"]
+    command = ["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "info"]
     command += shlex.split(dialect.before_input() or "")
     command += ["-thread_queue_size", "256", "-analyzeduration", "1000000", "-i", "pipe:0"]
     if caption_fd is not None:
@@ -210,7 +225,7 @@ def output_command(plan, audio, subtitles, audio_index, subtitle_index, caption_
 
 
 class LiveProcess:
-    def __init__(self, source_kind=None):
+    def __init__(self, source_kind=None, log_name=None):
         self.fanout = LiveFanout()
         self.ready = Event()
         self.lock = Lock()
@@ -222,24 +237,52 @@ class LiveProcess:
         self.last_data = monotonic()
         self.diagnostics = deque(maxlen=40)
         self.on_exit = None
+        self.log_name = log_name
+        self.live_log = None
+
+    def open_log(self):
+        with self.lock:
+            if self.log_name and not self.live_log and not self.stopped.is_set():
+                self.live_log = LiveTranscodeLog(self.log_name)
+
+    def record(self, message):
+        if self.live_log:
+            self.live_log.write(message)
+
+    def close_log(self):
+        if self.live_log:
+            self.live_log.close()
+
+    def annotate(self, error):
+        if self.log_name:
+            error.detail.setdefault("log_name", self.log_name)
+        return error
 
     def start(self, command, on_exit, feed=None, captions=None):
+        self.open_log()
         try:
             caption_fd, caption_writer, caption_feed = captions or (None, None, None)
             with self.lock:
                 if self.stopped.is_set():
+                    self.close_log()
                     return
                 self.on_exit = on_exit
+                display_command = [
+                    "[upstream URL]" if part.startswith(("http://", "https://")) else part
+                    for part in command
+                ]
+                self.record("Starting FFmpeg: " + shlex.join(display_command))
                 self.process = subprocess.Popen(
                     command, stdin=subprocess.PIPE if feed else subprocess.DEVNULL,
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=65536,
                     pass_fds=(caption_fd,) if captions else (),
                 )
                 process = self.process
-        except OSError:
-            self.error = source_failure() if self.source_kind else self.output_failure()
-            self.stop()
+        except OSError as error:
+            self.record(f"Could not start FFmpeg: {error}")
+            self.stop(source_failure() if self.source_kind else self.output_failure())
             on_exit()
+            self.close_log()
             return
         finally:
             if captions:
@@ -276,7 +319,9 @@ class LiveProcess:
     def read_diagnostics(self):
         with self.process.stderr:
             for line in iter(lambda: self.process.stderr.readline(8192), b""):
-                text = line.decode(errors="replace").lower()
+                message = line.decode(errors="replace")
+                self.record(message)
+                text = message.lower()
                 self.diagnostics.append(text)
                 if self.source_kind and (
                     any(codec in text for codec in ("ac-4", "ac4", "0x00ac", "[172]"))
@@ -299,10 +344,12 @@ class LiveProcess:
                     self.last_data = monotonic()
                     keyframe = starts_with_keyframe(chunk)
                     self.fanout.publish(chunk, keyframe)
-                    if keyframe:
+                    if keyframe and not self.ready.is_set():
+                        self.record("First decodable cluster is ready")
                         self.ready.set()
-        except (OSError, ValueError, IndexError):
-            pass
+        except (OSError, ValueError, IndexError) as error:
+            if not self.stopped.is_set():
+                self.record(f"Unable to read FFmpeg output: {error}")
         finally:
             if not self.stopped.is_set():
                 if self.process.poll() is None:
@@ -311,10 +358,12 @@ class LiveProcess:
                     except subprocess.TimeoutExpired:
                         self.kill()
                 diagnostics.join(timeout=1)
-                self.error = self.failure()
-                self.stop()
+                self.stop(self.failure(), "FFmpeg output ended")
                 self.on_exit()
-            self.process.wait()
+            return_code = self.process.wait()
+            diagnostics.join(timeout=1)
+            self.record(f"FFmpeg exited with status {return_code}")
+            self.close_log()
 
     def output_failure(self):
         return LiveError(502, "stream_output_failed", "The server could not produce the live stream for this device profile.")
@@ -323,8 +372,10 @@ class LiveProcess:
         diagnostics = "".join(self.diagnostics.copy())
         if self.input_error:
             return self.input_error
-        if self.source_kind == "HdHomeRun" and re.search(r"\b503\b", diagnostics):
-            return LiveError(503, "stream_source_upstream_busy", "No HDHomeRun tuner is available. A tuner may be in use outside Snowstream.")
+        if self.source_kind == "HdHomeRun" and re.search(r"http[^\n]*\b503\b", diagnostics):
+            return LiveError(503, "stream_source_upstream_busy", "HDHomeRun could not tune this channel (HTTP 503).")
+        if self.source_kind and self.ready.is_set() and "timed out" in diagnostics:
+            return LiveError(504, "stream_source_stalled", "The live source stopped sending media.")
         if not self.source_kind and any(message in diagnostics for message in ("unknown encoder", "encoder not found")):
             return LiveError(422, "stream_output_unsupported", "The server's FFmpeg is missing an encoder for this device profile.")
         if any(message in diagnostics for message in ("decoder not found", "unknown decoder", "decoding requested, but no decoder")):
@@ -337,10 +388,15 @@ class LiveProcess:
         except ProcessLookupError:
             pass
 
-    def stop(self):
+    def stop(self, error=None, reason=None):
         with self.lock:
             if self.stopped.is_set():
                 return
+            if error:
+                self.error = self.annotate(error)
+            detail = f" ({error.detail['code']}: {error})" if error else ""
+            stop_reason = reason or ("Relay failed" if error else "No remaining viewers")
+            self.record(f"Stopping relay process: {stop_reason}{detail}")
             self.stopped.set()
             if self.process and self.process.poll() is None:
                 self.kill()

@@ -4,6 +4,8 @@ import json
 import util
 import uuid
 import os
+from pathlib import Path
+from sqlalchemy.exc import SQLAlchemyError
 from datetime import datetime, timezone
 
 import httpx
@@ -16,6 +18,7 @@ from db import db
 from log import log
 from settings import config
 from snow_media.transcode_sessions import transcode_sessions
+from snow_media.transcode_logs import read_log_tail, server_log_paths, transcode_log_paths
 from snow_media.live_http import (
     allowed_streamable, live_playback, live_source_metadata, live_streamable_metadata, register_live_http,
 )
@@ -370,39 +373,43 @@ def auth_required(router):
     def get_log_list(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
     ):
-        playback_logs = db.op.get_cached_text_list(search_query="playback-log-")
-        transcode_logs = []
-        for root, dirs, files in os.walk(config.transcode_log_dir):
-            for ff in files:
-                transcode_logs.append(os.path.join(root, ff))
-        transcode_logs.sort(reverse=True)
+        if not auth_user.is_admin():
+            raise HTTPException(status_code=403, detail="Administrator access required")
+        try:
+            playback_logs = db.op.get_cached_text_list(search_query="playback-log-")
+        except SQLAlchemyError:
+            log.error("Unable to list cached playback logs")
+            playback_logs = None
         return {
-            "server": config.tail_log_paths,
+            "server": server_log_paths(),
             "playback": playback_logs,
-            "transcode": transcode_logs,
+            "transcode": transcode_log_paths(),
         }
 
-    @router.get("/log", tags=["Job"])
+    @router.get("/log", response_class=PlainTextResponse, tags=["Admin"])
     def get_log(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
         log_index: int = None,
         transcode_log_path: str = None,
     ):
-        log_path = None
-        if log_index != None:
-            log_path = config.tail_log_paths[log_index]
+        if not auth_user.is_admin():
+            raise HTTPException(status_code=403, detail="Administrator access required")
+        path = None
         if transcode_log_path:
-            if config.transcode_log_dir in transcode_log_path:
-                log_path = transcode_log_path
-            else:
-                return f"Log path [{transcode_log_path}] not found in [{config.transcode_log_dir}]"
-        if not log_path:
-            return "Log path not found"
-        with open(log_path, "r") as read_handle:
-            lines = read_handle.readlines()
-            lines.reverse()
-            lines = lines[:150]
-            return "\n".join(lines)
+            directory = Path(config.transcode_log_dir).resolve()
+            candidate = Path(transcode_log_path).resolve()
+            if candidate.is_relative_to(directory) and candidate != directory:
+                path = candidate
+        elif log_index is not None:
+            paths = server_log_paths()
+            if 0 <= log_index < len(paths):
+                path = paths[log_index]
+        if path:
+            try:
+                return read_log_tail(path)
+            except OSError:
+                pass
+        raise HTTPException(status_code=404, detail="This log file is unavailable")
 
     @router.get("/shelf/list", tags=["Shelf"])
     def get_shelf_list(

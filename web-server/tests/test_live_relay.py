@@ -139,3 +139,17 @@ class LiveRelayTest(unittest.TestCase):
         grant.expires_at = 0
         with self.assertRaisesRegex(LiveError, "expired"):
             self.relay.get_grant(grant.token)
+
+    def test_stream_failure_releases_slot_and_remains_available_to_player(self):
+        self.finish_startup.set()
+        streamable = self.stream("channel")
+        grant = self.relay.begin(streamable, "Web Browser")
+        state = self.relay.get_source(self.source.id)
+        error = LiveError(504, "stream_source_stalled", "The live source stopped sending media.")
+        with state.lock:
+            self.relay.drop_channel(state, streamable.url, state.channels[streamable.url], error)
+        self.assertEqual(self.relay.usage(self.source)["active_channel_count"], 0)
+        with self.assertRaises(LiveError) as failure:
+            self.relay.get_grant(grant.token)
+        self.assertEqual(failure.exception.detail["code"], "stream_source_stalled")
+        self.assertTrue(failure.exception.detail["log_name"].endswith("-ingest.log"))

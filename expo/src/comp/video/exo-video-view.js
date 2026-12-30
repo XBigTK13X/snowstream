@@ -130,7 +130,7 @@ export default function ExoVideoView(props) {
             emitHubEvent('player.log', { kind: 'exoevent', exoPlayerEvent })
         }
 
-        if (exoPlayerEvent.property === 'eof-reached') {
+        if (exoPlayerEvent.property === 'eof-reached' && exoPlayerEvent.value === true) {
             emitHubEvent('player.update', {
                 kind: 'exoevent',
                 data: {
@@ -142,10 +142,10 @@ export default function ExoVideoView(props) {
 
     const logHandler = (rawLog) => {
         const exoPlayerLog = rawLog?.nativeEvent || rawLog
-        if (exoPlayerLog?.text && exoPlayerLog.text.includes('Playback failure')) {
+        if (exoPlayerLog?.prefix === 'ExoPlayerRenderer->onPlayerError' || exoPlayerLog?.text?.includes('Playback failure')) {
             emitHubEvent('player.error', {
                 kind: 'exoplayer',
-                message: 'Unable to open file',
+                message: exoPlayerLog.text || 'Unable to open file',
                 log: exoPlayerLog
             })
         }

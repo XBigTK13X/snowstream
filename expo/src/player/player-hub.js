@@ -17,6 +17,7 @@ export const initialPlayerHubState = {
     isTranscode: false,
     live: false,
     liveGrant: null,
+    liveLogName: null,
     mpvDecodingMode: null,
     isVideoViewReady: false,
     isPlaying: false,

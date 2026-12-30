@@ -10,6 +10,7 @@ const playbackPayload = (response) => ({
     info: response.info,
     live: response.live,
     liveGrant: response.live_grant,
+    liveLogName: response.live_log_name,
     audio_index: response.audio_index,
     subtitle_index: response.subtitle_index
 })
@@ -18,6 +19,17 @@ const playbackError = (error) => {
     const detail = error?.err?.response?.data?.detail
     if (detail?.code?.startsWith('stream_')) {
         return { ...detail, terminal: true }
+    }
+    const status = error?.err?.response?.status
+    if (status >= 500 || status === 408 || status === 429) {
+        return {
+            message: `The server could not start the stream (HTTP ${status}).`,
+            terminal: true,
+            retryable: [408, 429, 500, 502, 503, 504].includes(status)
+        }
+    }
+    if (['ECONNABORTED', 'ETIMEDOUT', 'ERR_NETWORK'].includes(error?.err?.code)) {
+        return { message: 'The connection to the playback server was interrupted.', terminal: true, retryable: true }
     }
     return error
 }

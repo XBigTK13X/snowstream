@@ -140,7 +140,7 @@ export default function MpvVideoView(props) {
             emitHubEvent('player.log', { kind: 'mpvevent', libmpvEvent })
         }
 
-        if (libmpvEvent.property === 'eof-reached' && firstFrameFiredRef.current) {
+        if (libmpvEvent.property === 'eof-reached' && libmpvEvent.value === true && (live || firstFrameFiredRef.current)) {
             emitHubEvent('player.update', {
                 kind: 'mpvevent',
                 data: {

@@ -40,6 +40,7 @@ export function PlayerManager(props) {
 
     const videoUrl = useHubState((state) => state?.videoUrl)
     const videoLoading = useHubState((state) => state?.videoLoading)
+    const liveGrant = useHubState((state) => state?.liveGrant)
 
     React.useEffect(() => {
         const subscriptions = [
@@ -106,10 +107,18 @@ export function PlayerManager(props) {
     }, [])
 
     React.useEffect(() => {
-        if (apiClient && actionsRef.current.hasHandlers() && !videoUrl && !videoLoading) {
+        const current = getHubState()
+        if (apiClient && actionsRef.current.hasHandlers() && !current.videoUrl && !current.videoLoading && !current.playbackFailed) {
             actionsRef.current.loadVideo()
         }
     }, [apiClient, videoUrl, videoLoading, currentRoute])
+
+    React.useEffect(() => {
+        if (apiClient && liveGrant) {
+            const timer = setInterval(() => actionsRef.current.checkLivePlayback(), 3500)
+            return () => clearInterval(timer)
+        }
+    }, [apiClient, liveGrant])
 
     return props.children
 }

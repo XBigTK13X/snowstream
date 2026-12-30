@@ -283,7 +283,6 @@ class TranscodeSessions:
                 for transcode_session in transcode_sessions:
                     self.close(transcode_session=transcode_session)
             db.op.delete_all_transcode_sessions()
-            shutil.rmtree(config.transcode_log_dir, ignore_errors=True)
             os.makedirs(config.transcode_log_dir, exist_ok=True)
 
 

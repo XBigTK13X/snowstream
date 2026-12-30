@@ -6,6 +6,33 @@ import { useAppContext } from '../app-context'
 import { initialPlayerHubState, resolvePlaybackConfig } from './player-hub'
 
 const MAX_LOGS = 300
+const LIVE_STATUS_DELAY_MS = 6000
+const LIVE_START_TIMEOUT_MS = 25000
+const LIVE_STALL_TIMEOUT_MS = 14000
+const LIVE_RECOVERY_RESET_SECONDS = 45
+const LIVE_RECOVERY_DELAYS_MS = [750, 2000, 4000]
+const LIVE_RECOVERABLE_ERRORS = new Set([
+    'stream_source_failed',
+    'stream_source_stalled',
+    'stream_source_start_timeout',
+    'stream_source_upstream_busy',
+    'stream_output_failed',
+    'stream_output_stalled',
+    'stream_output_start_timeout',
+    'stream_grant_expired',
+    'stream_reconnect_pending'
+])
+
+const canRecoverLive = (error) => error?.code
+    ? LIVE_RECOVERABLE_ERRORS.has(error.code)
+    : !!error?.retryable || !error?.terminal
+
+const restoreTrack = (tracks, kind, selected, defaultIndex) => {
+    if (selected === -1 || tracks?.some((track) => track[`${kind}_index`] === selected)) {
+        return selected
+    }
+    return defaultIndex
+}
 
 export function usePlayerActions() {
     const {
@@ -33,9 +60,13 @@ export function usePlayerActions() {
     const closingLiveRef = React.useRef(Promise.resolve())
     const playbackSettledRef = React.useRef(false)
     const targetSeekRef = React.useRef(0)
+    const liveProgressRef = React.useRef(null)
+    const liveStatusRequestRef = React.useRef(null)
+    const liveRecoveryRef = React.useRef(null)
+    const loadRequestRef = React.useRef(null)
 
     const setHandlers = (nextHandlers) => {
-        handlersRef.current = { ...handlersRef.current, ...nextHandlers }
+        handlersRef.current = nextHandlers
     }
 
     const hasHandlers = () => {
@@ -48,11 +79,12 @@ export function usePlayerActions() {
         }
     }
 
-    const closeLivePlayback = (grant) => {
+    const closeLivePlayback = (grant, error) => {
         if (grant && apiClient) {
             closingLiveRef.current = Promise.allSettled([
                 closingLiveRef.current,
-                apiClient.closeLiveStream(grant)
+                Promise.resolve(error && apiClient.reportLiveStreamFailure(grant, error.message, error.player))
+                    .then(() => apiClient.closeLiveStream(grant))
             ])
         }
     }
@@ -85,6 +117,9 @@ export function usePlayerActions() {
 
         playbackSettledRef.current = false
         const currentState = getHubState()
+        if (currentState.playbackFailed) {
+            return
+        }
 
         if (!currentState.live && !error?.terminal && !currentState.isTranscode && navPush) {
             const nextParams = { ...routeParams, transcode: true }
@@ -101,16 +136,23 @@ export function usePlayerActions() {
             return
         }
 
-        closeLivePlayback(currentState.liveGrant)
+        const failure = currentState.live ? {
+            message: error?.message || 'Unable to play the live stream.',
+            log_name: currentState.liveLogName,
+            ...error
+        } : error
+        closeLivePlayback(currentState.liveGrant, currentState.live ? {
+            message: failure.message, player: currentState.playerKind
+        } : null)
         sendHubData({
             ...(currentState.live ? { videoUrl: null, liveGrant: null, isPlaying: false } : {}),
-            playbackFailed: error,
+            playbackFailed: failure,
             videoLoading: false,
             playbackSettled: false
         }, 'player.failed')
     }
 
-    const parseVideoPayload = async (response, sessionId) => {
+    const parseVideoPayload = async (response, sessionId, recovering = false) => {
         if (sessionId !== activeSessionRef.current) {
             closeLivePlayback(response?.liveGrant)
             return
@@ -157,10 +199,14 @@ export function usePlayerActions() {
         const playerKind = response.live && currentState.playerKind === 'mpv' && response.plan?.player === 'exo'
             ? 'exo'
             : currentState.playerKind
+        if (response.live) {
+            liveProgressRef.current = { at: Date.now(), position: null, firstPosition: null }
+        }
         const patch = {
             ...(response.live ? {
                 live: true,
                 liveGrant: response.liveGrant,
+                liveLogName: response.liveLogName,
                 isTranscode: true,
                 isSeekable: false,
                 seekToSeconds: 0,
@@ -171,14 +217,18 @@ export function usePlayerActions() {
             videoFile: videoFile,
             videoLoaded: true,
             videoLoading: false,
-            isPlaying: playerKind !== 'web',
+            isPlaying: playerKind !== 'web' && !currentState.controlsVisible,
             videoTitle: response.name || '',
             durationSeconds: response.durationSeconds || 0,
             mediaTracks: response.tracks || null,
             playbackPlan: response.plan || {},
             mpvDecodingMode: response.mpvDecodingMode || null,
-            audioTrackIndex: response.audio_index ?? currentState.audioTrackIndex,
-            subtitleTrackIndex: response.subtitle_index ?? currentState.subtitleTrackIndex,
+            audioTrackIndex: recovering
+                ? restoreTrack(response.tracks?.audio, 'audio', currentState.audioTrackIndex, response.audio_index)
+                : response.audio_index ?? currentState.audioTrackIndex,
+            subtitleTrackIndex: recovering
+                ? restoreTrack(response.tracks?.subtitle, 'subtitle', currentState.subtitleTrackIndex, response.subtitle_index)
+                : response.subtitle_index ?? currentState.subtitleTrackIndex,
             statusMessages: nextMessages
         }
 
@@ -208,6 +258,9 @@ export function usePlayerActions() {
 
         targetSeekRef.current = initialSeekSeconds
         playbackSettledRef.current = false
+        liveRecoveryRef.current = { attempts: 0, running: false }
+        liveProgressRef.current = null
+        loadRequestRef.current = null
 
         const loadHandler = isTranscode
             ? handlersRef.current.loadTranscode
@@ -237,9 +290,11 @@ export function usePlayerActions() {
             ? [apiClient, routeParams, clientOptions?.deviceProfile, initialSeekSeconds, playerKind]
             : [apiClient, routeParams, clientOptions?.deviceProfile, playerKind]
 
+        const request = () => loadHandler(...args)
+        loadRequestRef.current = request
         closingLiveRef.current.then(() => {
             if (currentSession === activeSessionRef.current) {
-                return loadHandler(...args).then((response) => parseVideoPayload(response, currentSession))
+                return request().then((response) => parseVideoPayload(response, currentSession))
             }
         }).catch((error) => onCriticalError(error, currentSession))
     }
@@ -251,6 +306,9 @@ export function usePlayerActions() {
     const onResumeVideo = () => {
         Snow.hideSystemUi()
         const currentState = getHubState()
+        if (liveProgressRef.current) {
+            liveProgressRef.current.at = Date.now()
+        }
         sendHubData({ controlsVisible: false, isPlaying: true }, 'player.resumed')
 
         if (currentState.completeOnResume) {
@@ -296,6 +354,16 @@ export function usePlayerActions() {
     const onProgress = async (nextProgressSeconds, source, nextProgressPercent) => {
         const currentState = getHubState()
         if (currentState.live) {
+            if (currentState.videoUrl && source === 'player-event' && Number.isFinite(nextProgressSeconds)) {
+                const progress = liveProgressRef.current
+                if (!progress || progress.position !== nextProgressSeconds) {
+                    const firstPosition = progress?.firstPosition ?? nextProgressSeconds
+                    liveProgressRef.current = { at: Date.now(), position: nextProgressSeconds, firstPosition }
+                    if (nextProgressSeconds - firstPosition >= LIVE_RECOVERY_RESET_SECONDS && liveRecoveryRef.current) {
+                        liveRecoveryRef.current.attempts = 0
+                    }
+                }
+            }
             return
         }
         let resolvedSeconds = nextProgressSeconds
@@ -370,7 +438,7 @@ export function usePlayerActions() {
         const currentState = getHubState()
 
         if (currentState.live) {
-            return onCriticalError({ message: 'The live stream ended.' }, activeSessionRef.current)
+            return checkLivePlayback({ message: 'The live stream ended.' })
         }
         if (currentState.playbackFailed || !playbackSettledRef.current) {
             return
@@ -447,11 +515,18 @@ export function usePlayerActions() {
     const onVideoReady = () => {
         addLog({ kind: 'snowstream', message: 'low level video player reports that it is ready to play' })
         const currentState = getHubState()
+        if (!currentState.videoUrl) {
+            return
+        }
         const readyStatus = currentState.seekToSeconds > 0
             ? `Seeking to ${util.secondsToTimestamp(currentState.seekToSeconds)}`
             : 'Buffering frames'
         const nextMessages = [...(currentState.statusMessages || []), 'Player engine ready', readyStatus]
-        sendHubData({ isVideoViewReady: true, isPlaying: true, statusMessages: nextMessages }, 'player.viewReady')
+        sendHubData({
+            isVideoViewReady: true,
+            isPlaying: !currentState.live || !currentState.controlsVisible,
+            statusMessages: nextMessages
+        }, 'player.viewReady')
     }
 
     const onVideoUpdate = (eventInfo) => {
@@ -482,10 +557,122 @@ export function usePlayerActions() {
         }
     }
 
+    const recoverLivePlayback = async (initialError, session, reuseConnection) => {
+        const current = getHubState()
+        const recovery = liveRecoveryRef.current
+        const request = loadRequestRef.current
+        if (recovery?.running || current.playbackFailed || session !== activeSessionRef.current) {
+            return
+        }
+        if (!request || !recovery || recovery.attempts >= LIVE_RECOVERY_DELAYS_MS.length || !canRecoverLive(initialError)) {
+            return onCriticalError(initialError, session)
+        }
+
+        recovery.running = true
+        playbackSettledRef.current = false
+        liveProgressRef.current = null
+        let error = initialError
+        try {
+            apiClient.reportLiveStreamFailure(current.liveGrant, error.message, current.playerKind)
+            sendHubData({
+                videoUrl: null,
+                videoLoading: true,
+                videoLoaded: false,
+                isVideoViewReady: false,
+                isPlaying: false,
+                playbackSettled: false,
+                statusMessages: ['Reconnecting to the live stream']
+            }, 'player.liveReconnecting')
+
+            while (recovery.attempts < LIVE_RECOVERY_DELAYS_MS.length && canRecoverLive(error)) {
+                const delay = LIVE_RECOVERY_DELAYS_MS[recovery.attempts]
+                recovery.attempts += 1
+                await new Promise((resolve) => setTimeout(resolve, delay))
+                if (session !== activeSessionRef.current) {
+                    return
+                }
+
+                if (reuseConnection && recovery.attempts === 1) {
+                    liveProgressRef.current = { at: Date.now(), position: null, firstPosition: null }
+                    sendHubData({
+                        videoUrl: current.videoUrl,
+                        videoLoading: false,
+                        videoLoaded: true,
+                        isPlaying: current.playerKind !== 'web' && !getHubState().controlsVisible
+                    }, 'player.liveReattached')
+                    return
+                }
+
+                let response
+                try {
+                    response = await request()
+                } catch (requestError) {
+                    response = { error: requestError }
+                }
+                if (session !== activeSessionRef.current) {
+                    closeLivePlayback(response?.liveGrant)
+                    return
+                }
+                if (response?.live && response.liveGrant) {
+                    closeLivePlayback(current.liveGrant)
+                    return await parseVideoPayload(response, session, true)
+                }
+                error = response?.error ?? { message: 'Unable to reconnect to the live stream.' }
+            }
+            onCriticalError(error, session)
+        } finally {
+            recovery.running = false
+        }
+    }
+
+    const checkLivePlayback = async (terminalError) => {
+        const current = getHubState()
+        const grant = current.liveGrant
+        if (!grant || current.playbackFailed || liveRecoveryRef.current?.running) {
+            return
+        }
+        const lastProgress = liveProgressRef.current
+        if (!terminalError && (
+            (current.playbackSettled && !current.isPlaying) ||
+            (lastProgress && Date.now() - lastProgress.at < LIVE_STATUS_DELAY_MS)
+        )) {
+            return
+        }
+        const session = activeSessionRef.current
+        let request = liveStatusRequestRef.current
+        if (request?.grant !== grant) {
+            request = { grant, result: apiClient.getLiveStreamFailure(grant) }
+            liveStatusRequestRef.current = request
+        }
+        const relayError = await request.result
+        if (liveStatusRequestRef.current === request) {
+            liveStatusRequestRef.current = null
+        }
+        const latest = getHubState()
+        if (session !== activeSessionRef.current || latest.liveGrant !== grant) {
+            return
+        }
+        if (relayError || terminalError) {
+            return recoverLivePlayback(relayError || terminalError, session, !relayError)
+        }
+        const progress = liveProgressRef.current
+        const timeout = latest.playbackSettled ? LIVE_STALL_TIMEOUT_MS : LIVE_START_TIMEOUT_MS
+        if ((!latest.playbackSettled || latest.isPlaying) && progress && Date.now() - progress.at >= timeout) {
+            const message = latest.playbackSettled
+                ? 'Live playback stalled. The player stopped advancing.'
+                : 'The player did not render the live stream in time.'
+            return recoverLivePlayback({ message }, session, true)
+        }
+    }
+
     const onVideoError = (error) => {
         addLog(error)
         const errorCode = error?.error?.code || error?.error?.errorCode
-        if (getHubState().live || [4, '4', 24001, '24001', 24003, '24003'].includes(errorCode)) {
+        const current = getHubState()
+        if (current.live) {
+            return checkLivePlayback(error)
+        }
+        if (current.videoUrl && [4, '4', 24001, '24001', 24003, '24003'].includes(errorCode)) {
             onCriticalError(error, activeSessionRef.current)
         }
     }
@@ -499,6 +686,9 @@ export function usePlayerActions() {
         activeSessionRef.current += 1
         playbackSettledRef.current = false
         targetSeekRef.current = 0
+        liveProgressRef.current = null
+        liveRecoveryRef.current = null
+        loadRequestRef.current = null
         const nextState = typeof overrides === 'function'
             ? overrides(initialPlayerHubState)
             : { ...initialPlayerHubState, ...overrides }
@@ -506,7 +696,13 @@ export function usePlayerActions() {
     }
 
     const onFirstFrameRendered = () => {
+        if (!getHubState().videoUrl) {
+            return
+        }
         playbackSettledRef.current = true
+        if (liveProgressRef.current) {
+            liveProgressRef.current.at = Date.now()
+        }
         sendHubData({
             playbackSettled: true,
             statusMessages: []
@@ -527,6 +723,7 @@ export function usePlayerActions() {
         onFirstFrameRendered,
         onVideoUpdate,
         onVideoError,
+        checkLivePlayback,
         savePlaybackLogs,
         addLog,
         parseVideoPayload,

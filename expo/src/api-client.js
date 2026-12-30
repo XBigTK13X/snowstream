@@ -2,6 +2,8 @@ import axios from 'axios'
 import util from './util'
 import Snow from '@snowsuite/expo-snowui'
 
+const STREAM_START_TIMEOUT_MS = 60000
+
 const JOB_PROPERTIES = [
     ['targetKind', 'target_kind'],
     ['targetId', 'target_id'],
@@ -44,7 +46,7 @@ export class ApiClient {
         }
     }
 
-    handleError = (err) => {
+    handleError = (err, reportNetworkError = true) => {
         util.log({ err })
         if (err) {
             if (err.response && err.response.status === 401) {
@@ -57,7 +59,7 @@ export class ApiClient {
                 }
             }
             catch (swallow) { }
-            if (err?.code === 'ERR_NETWORK') {
+            if (reportNetworkError && err?.code === 'ERR_NETWORK') {
                 if (!this.apiErrorSent) {
                     this.onApiError(err)
                 }
@@ -66,52 +68,48 @@ export class ApiClient {
         }
     }
 
-    get = async (url, params, silent) => {
+    get = async (url, params, silent, { reportNetworkError = true, ...options } = {}) => {
         if (silent === undefined) {
             silent = true
         }
-        let queryParams = null
-        if (params) {
-            queryParams = { params: params }
-        }
         return this.httpClient
-            .get(url, queryParams)
+            .get(url, { ...options, params })
             .then((response) => {
                 return response.data
             })
             .catch((err) => {
-                this.handleError(err)
+                this.handleError(err, reportNetworkError)
                 if (silent === false) {
                     throw { err, url }
                 }
             })
     }
 
-    post = async (url, payload, silent) => {
+    post = async (url, payload, silent, { reportNetworkError = true, ...options } = {}) => {
         if (silent === undefined) {
             silent = true
         }
         return this.httpClient
-            .post(url, payload)
+            .post(url, payload, options)
             .then((response) => {
                 return response.data
             })
             .catch((err) => {
-                this.handleError(err)
+                this.handleError(err, reportNetworkError)
                 if (silent === false) {
                     throw { err, url, payload }
                 }
             })
     }
 
-    delete = async (url) => {
+    delete = async (url, { reportNetworkError = true, ...options } = {}) => {
         return this.httpClient
-            .delete(url)
+            .delete(url, options)
             .then((response) => {
                 return response.data
             })
             .catch((err) => {
-                this.handleError(err)
+                this.handleError(err, reportNetworkError)
             })
     }
 
@@ -197,14 +195,11 @@ export class ApiClient {
     }
 
     getLogPaths = () => {
-        return this.get('/log/list')
+        return this.get('/log/list', null, false)
     }
 
     getLog = (logIndex, logPath) => {
-        if (logIndex !== undefined && logIndex !== null) {
-            return this.get(`/log?log_index=${logIndex}`)
-        }
-        return this.get(`/log?transcode_log_path=${logPath}`)
+        return this.get('/log', { log_index: logIndex, transcode_log_path: logPath }, false)
     }
 
     createStreamSource = (payload) => {
@@ -288,7 +283,7 @@ export class ApiClient {
             device_profile: deviceProfile,
             player_kind: playerKind,
             metadata_only: metadataOnly
-        }, false)
+        }, false, { timeout: STREAM_START_TIMEOUT_MS, reportNetworkError: false })
     }
 
     getStreamableList = () => {
@@ -413,11 +408,28 @@ export class ApiClient {
         if (payload.seekToSeconds) {
             requestUrl += `&seek_to_seconds=${Math.floor(payload.seekToSeconds)}`
         }
-        return this.post(requestUrl, null, false)
+        return this.post(requestUrl, null, false, { timeout: STREAM_START_TIMEOUT_MS, reportNetworkError: false })
+    }
+
+    getLiveStreamFailure = async (grant) => {
+        try {
+            await this.httpClient.get('/live/status', { params: { grant }, timeout: 2500 })
+            return null
+        } catch (error) {
+            const detail = error.response?.data?.detail
+            return detail?.code && detail?.message ? detail : null
+        }
+    }
+
+    reportLiveStreamFailure = (grant, message, player) => {
+        return this.httpClient.post('/live/failure', {
+            message: String(message).slice(0, 500),
+            player
+        }, { params: { grant }, timeout: 2500 }).catch(() => {})
     }
 
     closeLiveStream = (grant) => {
-        return this.delete(`/live/stream?grant=${encodeURIComponent(grant)}`)
+        return this.delete(`/live/stream?grant=${encodeURIComponent(grant)}`, { timeout: 2500, reportNetworkError: false })
     }
 
     closeTranscodeSession = (transcodeId) => {

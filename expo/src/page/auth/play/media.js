@@ -56,6 +56,7 @@ export function PlayMediaPage(props) {
             <C.FillView>
                 <C.SnowHeader center>Unable to play the video.</C.SnowHeader>
                 <C.SnowText>{playbackFailed.message || Snow.stringifySafe(playbackFailed)}</C.SnowText>
+                {playbackFailed.log_name ? <C.SnowText>Transcode log {playbackFailed.log_name}</C.SnowText> : null}
             </C.FillView>
         )
     }
