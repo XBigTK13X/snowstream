@@ -9,11 +9,15 @@ export default function SeasonListPage() {
     const showId = currentRoute.routeParams.showId
     const showName = currentRoute.routeParams.showName
 
-    const getPageTitle = (shelf, items) => {
-        if (!items.length) {
-            return showName ?? shelf.name
+    const getPageTitle = (shelf, items, movies) => {
+        const counts = []
+        if (items.length) {
+            counts.push(`${items.length} ${items.length === 1 ? 'season' : 'seasons'}`)
         }
-        return `Found ${items.length} seasons for show ${showName ?? ''}`
+        if (movies?.length) {
+            counts.push(`${movies.length} ${movies.length === 1 ? 'movie' : 'movies'}`)
+        }
+        return `Found ${counts.join(' and ')} for show ${showName ?? shelf.name}`
     }
 
     const loadItems = (apiClient, shelfId, showPlaylisted) => {

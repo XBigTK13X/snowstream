@@ -50,7 +50,7 @@ export function WatchableListPage(props) {
     if (shelf && items && (!props.loadMovies || movies) && (items.length || movies?.length)) {
         let pageTitle = `Found ${items.length} items from shelf ${shelf.name}.`
         if (props.getPageTitle) {
-            pageTitle = props.getPageTitle(shelf, items)
+            pageTitle = props.getPageTitle(shelf, items, movies)
         }
 
         const watchAll = () => {
@@ -98,7 +98,13 @@ export function WatchableListPage(props) {
             setReversed((previous) => !previous)
         }
 
-        const displayedItems = reversed ? [...items].reverse() : items
+        let gridItems = items
+        if (movies) {
+            const specials = items.filter((item) => item.season_order_counter === 0)
+            const seasons = items.filter((item) => item.season_order_counter !== 0)
+            gridItems = [...specials, ...movies, ...seasons]
+        }
+        const displayedItems = reversed ? [...gridItems].reverse() : gridItems
 
         const buttons = []
         if (togglePlaylistedEnabled && props.toggleShowPlaylisted) {
@@ -116,7 +122,7 @@ export function WatchableListPage(props) {
         if (props.shuffleAll && items.length) {
             buttons.push(<C.SnowTextButton key="shuffle-all" title="Shuffle All" onPress={shuffleAll} />)
         }
-        if (items.length) {
+        if (gridItems.length) {
             buttons.push((
                 <C.SnowTextButton
                     key="reverse-order"
@@ -139,27 +145,13 @@ export function WatchableListPage(props) {
             ))
         }
 
-        const itemGrid = items.length > 0 && (
-            <Grid focusStart={!movies?.length} focusKey="watchable-items" overlayTitle={props.overlayTitle} items={displayedItems} />
-        )
-        const movieGrid = movies?.length > 0 && (
-            <C.SnowPosterGrid title="Movies" focusStart={!items.length} focusKey="show-movies" items={movies} />
-        )
-
         return (
             <C.SnowView>
                 <C.SnowText center>{pageTitle}</C.SnowText>
                 <C.SnowGrid focusKey="admin-buttons">
                     {buttons}
                 </C.SnowGrid>
-                {itemGrid && movieGrid ? (
-                    <C.SnowTabs focusStart focusKey="show-media" headers={['Seasons', 'Movies']}>
-                        {itemGrid}
-                        {movieGrid}
-                    </C.SnowTabs>
-                ) : (
-                    itemGrid || movieGrid
-                )}
+                <Grid focusStart focusKey="watchable-items" overlayTitle={props.overlayTitle} items={displayedItems} />
             </C.SnowView>
         )
     }
