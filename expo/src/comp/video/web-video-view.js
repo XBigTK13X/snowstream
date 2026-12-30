@@ -5,8 +5,6 @@ import { followLiveWebm, LiveWebmConnectionError } from '../../player/live-webm'
 
 export default function WebVideoView(props) {
     const {
-        getWindowWidth,
-        getWindowHeight,
         emitHubEvent,
         sendHubData,
         useHubState
@@ -143,11 +141,13 @@ export default function WebVideoView(props) {
     }
 
     const safeUrl = videoUrl ? encodeURI(videoUrl) : ''
+    const updateVideoSize = ({ currentTarget }) => {
+        const { videoWidth, videoHeight } = currentTarget
+        if (videoWidth && videoHeight) sendHubData({ videoWidth, videoHeight })
+    }
 
     const styles = {
         wrapper: {
-            width: getWindowWidth ? getWindowWidth() : '100%',
-            height: getWindowHeight ? getWindowHeight() : '100%',
             position: 'absolute',
             top: 0,
             left: 0,
@@ -191,7 +191,9 @@ export default function WebVideoView(props) {
                 autoPlay
                 muted={isMuted || (live && audioTrackIndex === -1)}
                 onClick={handleVideoClick}
-                onLoadedMetadata={() => {
+                onResize={updateVideoSize}
+                onLoadedMetadata={(event) => {
+                    updateVideoSize(event)
                     if (!isTranscode && seekToSeconds && seekToSeconds > 0 && videoRef.current) {
                         videoRef.current.currentTime = seekToSeconds
                     }

@@ -8,6 +8,7 @@ const canShortcut = (state) => {
         state.isPlaying &&
         !state.controlsVisible &&
         !state.logsVisible &&
+        !state.zoomEditing &&
         !state.isTranscode
     )
 }

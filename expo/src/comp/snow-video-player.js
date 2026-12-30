@@ -3,12 +3,20 @@ import Snow from '@snowsuite/expo-snowui'
 import {
     AppState,
     Platform,
+    TVEventControl,
+    TVEventHandler,
     View
 } from 'react-native'
 import { useKeepAwake } from 'expo-keep-awake'
 import util from '../util'
 import SnowVideoControls from './snow-video-controls'
+import VideoZoomOverlay from './video/video-zoom-overlay'
 import { useAppContext } from '../app-context'
+import { cropVideoHalf, fitVideoInViewport, getVideoZoomTransform } from '../player/video-zoom'
+
+const videoContainer = { flex: 1, width: '100%', height: '100%', backgroundColor: 'black', overflow: 'hidden' }
+const videoLayer = { flex: 1, width: '100%', height: '100%' }
+const cropDirections = new Set(['up', 'down', 'left', 'right'])
 
 function resolveVideoView(kind) {
     if (kind === 'web') {
@@ -29,8 +37,17 @@ function VideoContent({ playerKind, clientOptions }) {
     const videoUrl = useHubState((state) => state?.videoUrl)
     const playbackSettled = useHubState((state) => state?.playbackSettled)
     const rawMessages = useHubState((state) => state?.statusMessages)
+    const zoomEditing = useHubState((state) => state?.zoomEditing)
+    const zoom = useHubState((state) => state?.videoZoom)
+    const videoWidth = useHubState((state) => state?.videoWidth)
+    const videoHeight = useHubState((state) => state?.videoHeight)
 
     const [pulseDots, setPulseDots] = React.useState('.')
+    const [viewport, setViewport] = React.useState(null)
+    const fitted = React.useMemo(
+        () => viewport && fitVideoInViewport(viewport, videoWidth, videoHeight),
+        [viewport, videoWidth, videoHeight]
+    )
 
     React.useEffect(() => {
         if (playbackSettled) {
@@ -52,10 +69,22 @@ function VideoContent({ playerKind, clientOptions }) {
 
     const statusMessages = rawMessages?.length > 0 ? rawMessages : ['Preparing the video']
     const VideoView = videoUrl ? resolveVideoView(playerKind) : null
+    const transform = getVideoZoomTransform(zoom, viewport, fitted)
+
+    const onLayout = ({ nativeEvent: { layout } }) => {
+        const { width, height } = layout
+        if (width > 0 && height > 0) {
+            setViewport((previous) => (
+                previous?.width === width && previous?.height === height ? previous : { width, height }
+            ))
+        }
+    }
 
     return (
-        <View style={{ flex: 1, width: '100%', height: '100%', backgroundColor: 'black' }}>
-            {VideoView ? <VideoView clientOptions={clientOptions} /> : null}
+        <View style={videoContainer} onLayout={onLayout}>
+            <View collapsable={false} style={[videoLayer, transform && { transform }]}>
+                {VideoView ? <VideoView clientOptions={clientOptions} /> : null}
+            </View>
             {clientOptions?.nightFilter && VideoView ? (
                 <View
                     pointerEvents="none"
@@ -106,6 +135,14 @@ function VideoContent({ playerKind, clientOptions }) {
                     </View>
                 </View>
             ) : null}
+            {zoomEditing && playbackSettled && viewport ? (
+                <VideoZoomOverlay
+                    viewport={viewport}
+                    fitted={fitted}
+                    videoWidth={videoWidth}
+                    videoHeight={videoHeight}
+                />
+            ) : null}
         </View>
     )
 }
@@ -129,6 +166,7 @@ export default function SnowVideoPlayer(props) {
     const isPlaying = useHubState((state) => state?.isPlaying)
     const controlsVisible = useHubState((state) => state?.controlsVisible)
     const logsVisible = useHubState((state) => state?.logsVisible)
+    const zoomEditing = useHubState((state) => state?.zoomEditing)
     const isMuted = useHubState((state) => state?.isMuted) ?? (Platform.OS === 'web')
 
     const hubPlayerKind = useHubState((state) => state?.playerKind)
@@ -157,12 +195,37 @@ export default function SnowVideoPlayer(props) {
     }, [controlsVisible, isPlaying, emitHubEvent])
 
     React.useEffect(() => {
+        if (!Platform.isTV || !zoomEditing) return
+
+        if (Platform.OS === 'ios') TVEventControl.enableTVMenuKey()
+
+        const subscription = TVEventHandler.addListener(({ eventType, eventKeyAction }) => {
+            const current = getHubState()
+            if (!current.zoomEditing || eventKeyAction === 0) return
+
+            if (Platform.OS === 'ios' && eventType === 'menu') {
+                emitHubEvent('player.resume')
+            } else if (current.playbackSettled && cropDirections.has(eventType)) {
+                const videoZoom = cropVideoHalf(current.videoZoom, eventType, current.videoWidth, current.videoHeight)
+                if (videoZoom !== current.videoZoom) sendHubData({ videoZoom })
+            }
+        })
+
+        return () => {
+            subscription.remove()
+            if (Platform.OS === 'ios') TVEventControl.disableTVMenuKey()
+        }
+    }, [zoomEditing, getHubState, sendHubData, emitHubEvent])
+
+    React.useEffect(() => {
         pushModal({
             props: {
                 assignFocus: false,
                 onRequestClose: () => {
                     const current = getHubState()
-                    if (!current?.controlsVisible && !current?.logsVisible) {
+                    if (current?.zoomEditing) {
+                        emitHubEvent('player.resume')
+                    } else if (!current?.controlsVisible && !current?.logsVisible) {
                         emitHubEvent('player.stop')
                     }
                 }
@@ -177,9 +240,9 @@ export default function SnowVideoPlayer(props) {
         }
     }, [playerKind, clientOptions])
 
-    React.useEffect(() => {
-        const canShowOverlay = Platform.OS === 'web' ? !isMuted : true
+    const canShowOverlay = (!zoomEditing || Platform.isTV) && (Platform.OS !== 'web' || !isMuted)
 
+    React.useEffect(() => {
         if (videoUrl && isVideoViewReady && !controlsVisible && canShowOverlay) {
             openOverlay({
                 props: {
@@ -188,7 +251,7 @@ export default function SnowVideoPlayer(props) {
                     boundary: 'video-player',
                     focusKey: 'video-player',
                     onPress: () => {
-                        emitHubEvent('player.pause')
+                        emitHubEvent(getHubState().zoomEditing ? 'player.resume' : 'player.pause')
                     }
                 }
             })
@@ -199,7 +262,7 @@ export default function SnowVideoPlayer(props) {
         } else {
             closeOverlay()
         }
-    }, [videoUrl, isVideoViewReady, controlsVisible, isMuted])
+    }, [videoUrl, isVideoViewReady, controlsVisible, canShowOverlay])
 
     React.useEffect(() => {
         if (controlsVisible && videoUrl) {

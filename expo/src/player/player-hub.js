@@ -28,6 +28,8 @@ export const initialPlayerHubState = {
     statusMessages: ['Preparing the video'],
     controlsVisible: false,
     logsVisible: false,
+    zoomEditing: false,
+    videoZoom: null,
 
     completeOnResume: false,
     transcodeOnResume: false,

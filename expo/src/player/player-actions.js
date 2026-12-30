@@ -309,7 +309,7 @@ export function usePlayerActions() {
         if (liveProgressRef.current) {
             liveProgressRef.current.at = Date.now()
         }
-        sendHubData({ controlsVisible: false, isPlaying: true }, 'player.resumed')
+        sendHubData({ controlsVisible: false, zoomEditing: false, isPlaying: true }, 'player.resumed')
 
         if (currentState.completeOnResume) {
             onPlaybackComplete()

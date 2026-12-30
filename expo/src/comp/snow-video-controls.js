@@ -28,6 +28,8 @@ export default function SnowVideoControls(props) {
     const audioTrackIndex = useHubState((state) => state?.audioTrackIndex)
     const subtitleTrackIndex = useHubState((state) => state?.subtitleTrackIndex)
     const logs = useHubState((state) => state?.logs)
+    const videoZoom = useHubState((state) => state?.videoZoom)
+    const playbackSettled = useHubState((state) => state?.playbackSettled)
 
     const [logTitle, setLogTitle] = React.useState('Persist Logs')
     const [localPercent, setLocalPercent] = React.useState(null)
@@ -126,6 +128,18 @@ export default function SnowVideoControls(props) {
                 title="Home"
                 onPress={() => emitHubEvent('player.stop', { goHome: true })}
             />
+            {playbackSettled && playerKind !== 'null' ? (
+                <Snow.TextButton
+                    title="Zoom"
+                    onPress={() => sendHubData({ controlsVisible: false, zoomEditing: true }, 'player.zoomStarted')}
+                />
+            ) : null}
+            {videoZoom ? (
+                <Snow.TextButton
+                    title="Reset Zoom"
+                    onPress={() => sendHubData({ videoZoom: null }, 'player.zoomReset')}
+                />
+            ) : null}
         </Snow.Grid>
     )
 
