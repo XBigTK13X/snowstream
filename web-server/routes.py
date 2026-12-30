@@ -22,6 +22,37 @@ import message.write
 import snow_media
 
 
+def get_sonarr_scan_input(body, directory):
+    episode_files = body.get("episodeFiles") or [body.get("episodeFile")]
+    series_directory = os.path.normpath(directory.replace("\\", "/"))
+    season_directories = set()
+    for episode_file in episode_files:
+        if not episode_file:
+            continue
+        file_path = episode_file.get("relativePath") or episode_file.get("path")
+        if not isinstance(file_path, str) or not file_path:
+            continue
+        file_path = file_path.replace("\\", "/")
+        if ".." in file_path.split("/"):
+            continue
+        file_path = os.path.normpath(file_path)
+        if not os.path.isabs(file_path):
+            file_path = os.path.join(series_directory, file_path)
+        if file_path != series_directory and os.path.commonpath((series_directory, file_path)) == series_directory:
+            season_directories.add(os.path.dirname(file_path))
+
+    if not season_directories:
+        return {}
+    return {
+        "season_directories": sorted(season_directories),
+        "season_orders": sorted({
+            episode["seasonNumber"]
+            for episode in body.get("episodes") or []
+            if type(episode.get("seasonNumber")) is int
+        }),
+    }
+
+
 def register(router):
     router = no_auth_required(router)
     return auth_required(router)
@@ -1214,6 +1245,8 @@ def no_auth_required(router):
                 "target_kind": "directory",
                 "target_directory": directory,
             }
+            if is_show:
+                input.update(get_sonarr_scan_input(body, directory))
             if metadata_id:
                 input["metadata_id"] = metadata_id
                 input["spawn_subjob"] = "update_media_files"

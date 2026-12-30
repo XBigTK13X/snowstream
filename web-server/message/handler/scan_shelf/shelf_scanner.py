@@ -51,13 +51,21 @@ class ShelfScanner:
 
     def get_files_in_directory(self):
         scan_directory = self.shelf.local_path if self.target_directory == None else self.target_directory
-        db.op.update_job(job_id=self.scope.job_id, message=f"Scanning directory [{scan_directory}]")
+        scan_root = os.path.abspath(scan_directory)
         file_count = 0
-        for root, dirs, files in os.walk(scan_directory, followlinks=True):
-            for shelf_file in files:
-                file_path = os.path.join(root, shelf_file)
-                file_count += 1
-                self.file_lookup[get_file_kind(file_path)].append(file_path)
+        for directory in self.scope.season_directories or [scan_directory]:
+            directory_root = os.path.abspath(directory)
+            if os.path.commonpath((scan_root, directory_root)) != scan_root:
+                db.op.update_job(job_id=self.scope.job_id, message=f"Scan directory [{directory}] is outside [{scan_directory}]")
+                return False
+            db.op.update_job(job_id=self.scope.job_id, message=f"Scanning directory [{directory}]")
+            for root, dirs, files in os.walk(directory, followlinks=True):
+                if self.scope.season_directories and directory_root == scan_root:
+                    dirs.clear()
+                for shelf_file in files:
+                    file_path = os.path.join(root, shelf_file)
+                    file_count += 1
+                    self.file_lookup[get_file_kind(file_path)].append(file_path)
         db.op.update_job(job_id=self.scope.job_id, message=f"Found [{file_count}] files to process")
         return True
 
@@ -68,6 +76,14 @@ class ShelfScanner:
                 media_info = self.file_info_parser(file_path=media_path)
                 if media_info == None:
                     db.op.update_job(job_id=self.scope.job_id, message=f"Wasn't able to parse {kind} info for [{media_path}]")
+                    continue
+                if (
+                    self.scope.season_directories
+                    and self.scope.season_orders
+                    and os.path.dirname(media_path) == os.path.normpath(self.target_directory)
+                    and "season" in media_info
+                    and media_info["season"] not in self.scope.season_orders
+                ):
                     continue
                 media_info["kind"] = self.file_kind_identifier(
                     extension_kind=kind, info=media_info, file_path=media_path

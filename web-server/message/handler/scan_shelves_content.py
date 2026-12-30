@@ -100,6 +100,13 @@ def handle(scope:JobMediaScope):
                 return False
             input['target_kind'] = 'show'
             input['target_id'] = show.id
+            if scope.season_directories:
+                input['season_orders'] = scope.season_orders or sorted({
+                    info['season']
+                    for handler in handlers
+                    if handler.shelf.kind == 'Shows'
+                    for info in handler.file_info_lookup['video']
+                })
         else:
             movie = db.op.get_movie_by_directory(directory=scope.target_directory)
             if not movie:

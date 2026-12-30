@@ -96,6 +96,11 @@ class Show(MediaUpdater):
 
     def schedule_subjobs(self):
         for season in self.show.seasons:
+            if (
+                self.scope.season_orders is not None
+                and season.season_order_counter not in self.scope.season_orders
+            ):
+                continue
             create_child_job(name='update_media_files',payload={
                 'metadata_id': self.scope.metadata_id,
                 'metadata_source': self.scope.metadata_source,
