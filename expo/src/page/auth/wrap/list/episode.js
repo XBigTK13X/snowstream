@@ -9,11 +9,14 @@ export default function EpisodeListPage() {
     const seasonOrder = currentRoute.routeParams.seasonOrder
 
     const getPageTitle = (shelf, items) => {
-        return `Found ${items.length} episodes for ${showName ?? ''} season ${seasonOrder ?? ''}`
+        const movieCount = items.filter((item) => item.model_kind === 'movie').length
+        const episodeCount = items.length - movieCount
+        const movieLabel = movieCount ? ` and ${movieCount} ${movieCount === 1 ? 'movie' : 'movies'}` : ''
+        return `Found ${episodeCount} episodes${movieLabel} for ${showName ?? ''} season ${seasonOrder ?? ''}`
     }
 
     const loadItems = (apiClient, shelfId, showPlaylisted) => {
-        return apiClient.getEpisodeList(shelfId, seasonId)
+        return apiClient.getEpisodeList(shelfId, seasonId, true)
     }
 
     const getJobTarget = () => {

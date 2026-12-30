@@ -344,11 +344,17 @@ class Movie(BaseModel):
     def init_on_load(self):
         self.model_kind = 'movie'
     __tablename__ = "movie"
+    __table_args__ = (
+        sa.UniqueConstraint("show_id", "name", "release_year", name="uq_movie_show_title_year"),
+    )
     name = sa.Column(sa.Text)
     release_year = sa.Column(sa.Integer)
     directory = sa.Column(sa.Text)
     remote_metadata_id = sa.Column(sa.Integer)
     remote_metadata_source = sa.Column(sa.Text)
+    show_id = sa.Column(sa.Integer, sa.ForeignKey("show.id", ondelete="CASCADE"))
+    after_season = sa.Column(sa.Integer)
+    after_episode = sa.Column(sa.Integer)
     in_progress: orm.Mapped["WatchProgress"] = orm.relationship(overlaps="movie", back_populates="movie")
     tags: orm.Mapped[List["Tag"]] = orm.relationship(secondary="movie_tag",back_populates="movies")
     video_files: orm.Mapped[List["VideoFile"]] = orm.relationship(secondary="movie_video_file",back_populates="movie",overlaps="movie_video_file")

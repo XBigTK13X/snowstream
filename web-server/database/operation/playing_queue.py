@@ -3,6 +3,7 @@ from database.operation.db_internal import dbi
 import random
 import snow_media.planner
 import database.operation.show_episode as db_episode
+from database.operation.show_movie import insert_show_movies
 import database.operation.playlist as db_playlist
 
 PLAYLIST_SHUFFLE_LIMIT = 200
@@ -327,21 +328,23 @@ def get_playing_queue(
                 return existing
         length = 0
         queue_content = ''
-        if show_id:
-            episodes = db_episode.get_show_episode_list(ticket=ticket, shelf_id=shelf_id,show_id=show_id)
-            episodes = [xx for xx in episodes if xx.season.season_order_counter > 0]
+        if show_id or show_season_id:
+            episodes = db_episode.get_show_episode_list(
+                ticket=ticket, shelf_id=shelf_id, show_id=show_id,
+                show_season_id=show_season_id, include_specials=bool(show_season_id),
+            )
+            queue_entries = insert_show_movies(ticket, episodes)
             if shuffle:
-                random.shuffle(episodes)
-                episodes = sorted(episodes, key=get_watch_count)
-            length = len(episodes)
-            queue_content = ','.join([f'e-{xx.id}' for xx in episodes])
-        elif show_season_id:
-            episodes = db_episode.get_show_episode_list(ticket=ticket, shelf_id=shelf_id, show_season_id=show_season_id)
-            if shuffle:
-                random.shuffle(episodes)
-                episodes = sorted(episodes, key=get_watch_count)
-            length = len(episodes)
-            queue_content = ','.join([f'e-{xx.id}' for xx in episodes])
+                movie_watch_counts = get_movie_watch_counts(
+                    ticket, [entry.id for entry in queue_entries if entry.model_kind == "movie"]
+                )
+                random.shuffle(queue_entries)
+                queue_entries.sort(key=lambda entry: get_watch_count(entry, movie_watch_counts))
+            length = len(queue_entries)
+            queue_content = ','.join(
+                f'm-{entry.id}' if entry.model_kind == 'movie' else f'e-{entry.id}'
+                for entry in queue_entries
+            )
         elif tag_id:
             queue_entries = build_playlist_queue_entries(
                 ticket=ticket,

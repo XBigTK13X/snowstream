@@ -10,11 +10,18 @@ export default function SeasonListPage() {
     const showName = currentRoute.routeParams.showName
 
     const getPageTitle = (shelf, items) => {
+        if (!items.length) {
+            return showName ?? shelf.name
+        }
         return `Found ${items.length} seasons for show ${showName ?? ''}`
     }
 
     const loadItems = (apiClient, shelfId, showPlaylisted) => {
         return apiClient.getSeasonList(showId)
+    }
+
+    const loadMovies = (apiClient) => {
+        return apiClient.getShowMovies(showId)
     }
 
     const getJobTarget = () => {
@@ -55,6 +62,7 @@ export default function SeasonListPage() {
             kind="Show"
             getPageTitle={getPageTitle}
             loadItems={loadItems}
+            loadMovies={loadMovies}
             getJobTarget={getJobTarget}
             watchAll={watchAll}
             shuffleAll={shuffleAll}

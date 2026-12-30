@@ -673,6 +673,13 @@ def auth_required(router):
         )
         return not is_watched
 
+    @router.get("/show/movie/list", tags=["Show"])
+    def get_show_movies(
+        auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
+        show_id: int,
+    ):
+        return db.op.get_show_movies(ticket=auth_user.ticket, show_id=show_id)
+
     @router.get("/show/season/list", tags=["Show"])
     def get_show_season_list(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
@@ -710,13 +717,17 @@ def auth_required(router):
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
         shelf_id: int,
         show_season_id: int,
+        include_movies: bool = False,
     ):
-        return db.op.get_show_episode_list(
+        episodes = db.op.get_show_episode_list(
             ticket=auth_user.ticket,
             shelf_id=shelf_id,
             show_season_id=show_season_id,
             include_specials=True,
         )
+        if include_movies:
+            return db.op.insert_show_movies(auth_user.ticket, episodes)
+        return episodes
 
     @router.post("/show/season/episode/watched", tags=["Show"])
     def set_show_episode_watched(

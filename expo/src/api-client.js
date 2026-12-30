@@ -313,8 +313,16 @@ export class ApiClient {
         return this.get('/show/season/list', { show_id: showId })
     }
 
-    getEpisodeList = (shelfId, seasonId) => {
-        return this.get('/show/season/episode/list', { shelf_id: shelfId, show_season_id: seasonId })
+    getShowMovies = (showId) => {
+        return this.get('/show/movie/list', { show_id: showId })
+    }
+
+    getEpisodeList = (shelfId, seasonId, includeMovies = false) => {
+        return this.get('/show/season/episode/list', {
+            shelf_id: shelfId,
+            show_season_id: seasonId,
+            include_movies: includeMovies
+        })
     }
 
     getEpisode = (episodeId, deviceProfile) => {

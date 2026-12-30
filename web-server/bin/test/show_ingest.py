@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import message.handler.scan_shelf.shows_scan as shows
 from log import log
 
@@ -100,3 +103,68 @@ def test_number_directory():
     assert info['season'] == 1
     assert info['episode_start'] == 1
     assert info['show_name'] == '86 - Eighty Six'
+
+
+def test_show_movie_and_sidecars():
+    movie_directory = "/library/shows/Example Show/Movie"
+    video_path = f"{movie_directory}/S02E013 - Example Film (2024) - [Web] WEBDL-1080p.mkv"
+    metadata_path = f"{movie_directory}/S02E013 - Example Film (2024).nfo"
+    image_path = f"{movie_directory}/metadata/Example Film (2024)-poster.jpg"
+    for extension_kind, path, expected_kind in (
+        ("video", video_path, "movie_main_feature"),
+        ("metadata", metadata_path, "movie_main_feature_info"),
+        ("image", image_path, "movie_main_feature_poster"),
+    ):
+        info = get_show_info(path)
+        assert info["show_name"] == "Example Show"
+        assert info["show_directory"] == "/library/shows/Example Show"
+        assert info["directory"] == movie_directory
+        assert info["movie_name"] == "Example Film"
+        assert info["movie_year"] == 2024
+        assert shows.identify_show_file_kind(extension_kind, info, path) == expected_kind
+
+    video = get_show_info(video_path)
+    assert (video["after_season"], video["after_episode"]) == (2, 13)
+
+
+def test_show_movie_placement_is_optional():
+    directory = "/library/shows/Example Show/Movie"
+    film = get_show_info(f"{directory}/Example Film (2024).mkv")
+    special = get_show_info(f"{directory}/S00E004 - Example Special (2025).mkv")
+    assert (film["after_season"], film["after_episode"]) == (None, None)
+    assert (special["after_season"], special["after_episode"]) == (0, 4)
+    assert get_show_info(f"{directory}/S01E003 - Missing Release Year.mkv") is None
+
+
+def test_scan_links_show_movies_to_movie_records(monkeypatch):
+    directory = "/library/shows/Example Show/Movie"
+    operations = Mock()
+    operations.get_show_by_name.return_value = SimpleNamespace(
+        id=10, directory="/library/shows/Example Show", remote_metadata_id=None
+    )
+    operations.get_or_create_video_file.return_value.id = 11
+    operations.get_or_create_metadata_file.return_value.id = 12
+    operations.upsert_show_movie.return_value.id = 13
+    operations.get_movie_video_file.return_value = None
+    operations.get_movie_metadata_file.return_value = None
+    monkeypatch.setattr(shows.db, "op", operations)
+    monkeypatch.setattr(shows.snow_media.nfo, "nfo_path_to_dict", lambda path: {"tmdbid": "14"})
+
+    scope = SimpleNamespace(job_id=1, season_directories=None, metadata_id=None, is_movie=lambda: False)
+    scanner = shows.ShowsScanHandler(scope=scope, shelf=SimpleNamespace(id=2))
+    scanner.file_lookup["video"] = [f"{directory}/S01E003 - Example Film (2024).mkv"]
+    scanner.file_lookup["metadata"] = [f"{directory}/Example Film (2024).nfo"]
+    assert scanner.ingest_videos()
+    assert scanner.ingest_metadata()
+    scanner.organize()
+
+    operations.upsert_show_movie.assert_called_once_with(
+        show_id=10, shelf_id=2, name="Example Film", release_year=2024, directory=directory,
+        after_season=1, after_episode=3, update_placement=True,
+    )
+    operations.create_movie_video_file.assert_called_once_with(movie_id=13, video_file_id=11)
+    operations.create_movie_metadata_file.assert_called_once_with(movie_id=13, metadata_file_id=12)
+    operations.update_movie_remote_metadata_id.assert_called_once_with(
+        movie_id=13, remote_metadata_id=14, remote_metadata_source="themoviedb"
+    )
+    operations.create_show_episode.assert_not_called()

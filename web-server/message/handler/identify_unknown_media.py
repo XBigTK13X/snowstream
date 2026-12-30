@@ -16,9 +16,9 @@ def handle(scope:JobMediaScope):
     else:
         if scope.is_shelf():
             shelf = db.op.get_shelf_by_id(shelf_id=scope.target_id)
-            if shelf.kind == 'Movies':
+            if shelf.kind in ('Movies', 'Shows'):
                 movies = db.op.get_unknown_movie_list(shelf_id=shelf.id)
-            elif shelf.kind == 'Shows':
+            if shelf.kind == 'Shows':
                 shows = db.op.get_unknown_show_list(shelf_id=shelf.id)
         elif scope.is_movie():
             movie = db.op.get_movie_by_id(ticket=ticket,movie_id=scope.target_id)
@@ -26,6 +26,7 @@ def handle(scope:JobMediaScope):
         elif scope.is_show():
             show = db.op.get_show_by_id(ticket=ticket, show_id=scope.target_id)
             shows = [show]
+            movies = db.op.get_unknown_movie_list(show_id=show.id)
         elif scope.is_season():
             show_season = db.op.get_show_season_by_id(ticket=ticket, season_id=scope.target_id)
             shows = [show_season.show]

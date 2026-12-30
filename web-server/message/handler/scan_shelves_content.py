@@ -81,9 +81,7 @@ def handle(scope:JobMediaScope):
     db.op.update_job(job_id=scope.job_id,message="Finished walking the files on disk for shelves. Add found files to database.")
     for handler in handlers:
         db.op.update_job(job_id=scope.job_id,message=f"Organizing [{handler.shelf.name} -> {handler.shelf.kind}] files into the library")
-        handler.organize_metadata()
-        handler.organize_images()
-        handler.organize_videos()
+        handler.organize()
 
 
     if scope.spawn_subjob and scope.spawn_subjob == 'update_media_files':
@@ -108,7 +106,11 @@ def handle(scope:JobMediaScope):
                     for info in handler.file_info_lookup['video']
                 })
         else:
-            movie = db.op.get_movie_by_directory(directory=scope.target_directory)
+            movie = (
+                db.op.get_movie_by_id(ticket=ticket, movie_id=scope.target_id)
+                if scope.is_movie()
+                else db.op.get_movie_by_directory(directory=scope.target_directory)
+            )
             if not movie:
                 db.op.update_job(job_id=scope.job_id, message=f"Unable to find a movie for directory {scope.target_directory}")
                 return False

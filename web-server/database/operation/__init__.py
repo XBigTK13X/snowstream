@@ -16,6 +16,7 @@ from database.operation.search import *
 from database.operation.shelf import *
 from database.operation.show import *
 from database.operation.show_episode import *
+from database.operation.show_movie import *
 from database.operation.show_season import *
 from database.operation.stream_source import *
 from database.operation.streamable import *

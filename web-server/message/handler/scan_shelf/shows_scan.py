@@ -6,6 +6,12 @@ from log import log
 from pathlib import Path
 from db import db
 from message.handler.scan_shelf.shelf_scanner import ShelfScanner
+from message.handler.scan_shelf.movies_scan import identify_movie_file_kind
+from message.handler.scan_shelf.show_movies_scan import (
+    ShowMoviesScanHandler,
+    get_show_movie_directory,
+    parse_show_movie_info,
+)
 
 class AssetScope(Flag):
     EPISODE = auto()
@@ -113,6 +119,10 @@ def parse_episode_file_info(matches):
 
 
 def parse_show_info(file_path: str):
+    movie_directory = get_show_movie_directory(file_path)
+    if movie_directory is not None:
+        return parse_show_movie_info(file_path, movie_directory)
+
     location = Path(file_path).as_posix()
     matches = re.search(SHOW_EPISODE_WITH_SEASON_DIR_REGEX, location)
     if matches == None:
@@ -139,6 +149,8 @@ def parse_show_info(file_path: str):
 
 
 def identify_show_file_kind(extension_kind: str, info: dict, file_path: str):
+    if "movie_name" in info:
+        return identify_movie_file_kind(extension_kind, info, file_path)
     if extension_kind == "video":
         return "show_extra" if info["season"] == 0 else "show_episode"
     if extension_kind == "image":
@@ -177,6 +189,22 @@ class ShowsScanHandler(ShelfScanner):
             parser=parse_show_info,
             target_directory=target_directory
         )
+        self.movies = ShowMoviesScanHandler(scope, shelf, self.get_or_create_show)
+
+    def ingest_content(self, kind):
+        if not super().ingest_content(kind):
+            return False
+        items = self.file_info_lookup[kind]
+        self.movies.file_info_lookup[kind] = [info for info in items if "movie_name" in info]
+        self.file_info_lookup[kind] = [info for info in items if "movie_name" not in info]
+        return True
+
+    def organize(self):
+        self.movies.file_info_lookup["video"].sort(key=lambda info: info["after_season"] is None)
+        self.movies.organize_videos()
+        self.movies.organize_metadata()
+        self.movies.organize_images()
+        super().organize()
 
     def get_or_create_show(self, info):
         show_slug = f'{info["show_name"]}'
@@ -190,7 +218,7 @@ class ShowsScanHandler(ShelfScanner):
             if show.directory != info['directory']:
                 db.op.update_show_directory(show_id=show.id, directory=info['directory'])
             self.batch_lookup[show_slug] = {"show_id": show.id}
-            if not show.remote_metadata_id and self.scope.metadata_id:
+            if not show.remote_metadata_id and self.scope.metadata_id and not self.scope.is_movie():
                 db.op.update_show_remote_metadata_id(show_id=show.id, remote_metadata_id=self.scope.metadata_id)
         show_id = self.batch_lookup[show_slug]["show_id"]
         return show_slug, show_id

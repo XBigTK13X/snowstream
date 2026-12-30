@@ -8,6 +8,9 @@ export function SnowScreencapGrid(props) {
     const { SnowStyle } = Snow.useSnowContext(props)
 
     const getImageUrl = (item) => {
+        if (item.model_kind === 'movie') {
+            return item.poster_image?.thumbnail_web_path
+        }
         if (!props.disableWatched && !item.watched) {
             return null
         }
@@ -21,17 +24,23 @@ export function SnowScreencapGrid(props) {
         return thumbnailUrl
     }
     const getItemImageSource = (item) => {
+        if (item.model_kind === 'movie') {
+            return null
+        }
         if (!props.disableWatched && !item.watched) {
             return Asset.image.spoiler.screencap
         }
         return null
     }
 
-    const getItemImageFallback = () => {
-        return Asset.image.missing.screencap
+    const getItemImageFallback = (item) => {
+        return item.model_kind === 'movie' ? Asset.image.missing.poster : Asset.image.missing.screencap
     }
 
     const getItemName = (item) => {
+        if (item.model_kind === 'movie') {
+            return item.name
+        }
         if (!props.disableWatched && !item.watched) {
             return item?.name?.split(' - ')[0]
         }

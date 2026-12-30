@@ -103,6 +103,11 @@ class ShelfScanner:
     def organize_videos(self):
         return True
 
+    def organize(self):
+        self.organize_metadata()
+        self.organize_images()
+        self.organize_videos()
+
     def organize_images(self):
         return True
 

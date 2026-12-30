@@ -25,6 +25,23 @@ Before I list these out, let me say that I have the upmost respect for each of t
 | Emby      | Streaming        | Closed Source and fragile. It seemed like every stable release broke my library in new and exciting ways                                                                                                                                                                                 |
 | Jellyfin  | Streaming        | Well supported by the community, but inherited a lot of Emby's technical debt. Also introduced strange bugs in my library over each release. I made around a dozen patches to various Jellyfin projects before deciding it was too messy to bother contributing. Eats RAM for breakfast. |
 
+# Movies in a show library
+
+Place show movies in a `Movie` folder alongside the season folders. Use `Title (Year)` in each filename and add `SXXEYYY - ` before the title to place a movie after an episode.
+
+```text
+Show Name/
+  Season 1/
+    S01E003 - The Third Episode.mkv
+  Movie/
+    S01E003 - The First Film (2024).mkv
+    The First Film (2024)-poster.jpg
+    The Second Film (2026).mkv
+    The Second Film (2026).nfo
+```
+
+Both films appear in the show's Movies section. The first also appears after episode 3 of season 1. Movie artwork and NFO files use the film's title and year, with or without the episode prefix.
+
 # Developing Locally
 
 Create a script `script/variables.sh` with something like the following.

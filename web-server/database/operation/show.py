@@ -51,7 +51,7 @@ def get_show_by_id(ticket:dbi.dm.Ticket,show_id: int):
             .options(dbi.orm.joinedload(dbi.dm.Show.metadata_files))
             .first()
         )
-        if not ticket.is_allowed(shelf_id=show.shelf.id):
+        if not show or not show.shelf or not ticket.is_allowed(shelf_id=show.shelf.id):
             return None
         if not ticket.is_allowed(tag_provider=show.get_tag_ids):
             return None
@@ -143,6 +143,13 @@ def get_show_list_by_shelf(
         if search_query:
             query = query.limit(dbi.config.search_results_per_shelf_limit)
         shows = query.all()
+        movie_only_show_ids = {
+            show_id
+            for (show_id,) in db.query(dbi.dm.Movie.show_id)
+            .join(dbi.dm.MovieVideoFile)
+            .filter(dbi.dm.Movie.show_id.in_([show.id for show in shows if not show.seasons]))
+            .distinct()
+        }
 
         show_unwatched = {}
         for episode in shelf_episodes:
@@ -150,7 +157,7 @@ def get_show_list_by_shelf(
 
         results = []
         for show in shows:
-            if not show.seasons:
+            if not show.seasons and show.id not in movie_only_show_ids:
                 continue
             if not ticket.is_allowed(tag_provider=show.get_tag_ids):
                 continue

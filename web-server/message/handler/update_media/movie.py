@@ -15,6 +15,8 @@ class Movie(MediaUpdater):
         return len(self.movie.metadata_files) > 0
 
     def has_images(self):
+        if self.movie.show_id is not None and self.movie.poster_image:
+            return os.path.exists(self.movie.poster_image.local_path)
         return os.path.exists(self.get_image_path())
 
     def read_local_info(self):
@@ -66,6 +68,10 @@ class Movie(MediaUpdater):
             self.db.op.create_movie_metadata_file(movie_id=self.movie.id,metadata_file_id=self.movie_nfo_file.id)
 
     def get_image_path(self):
+        if self.movie.show_id is not None:
+            return os.path.join(
+                self.movie.directory, f"{self.movie.name} ({self.movie.release_year})-poster.jpg"
+            )
         return os.path.join(self.movie.directory,'folder.jpg')
 
     # Legacy images
@@ -77,7 +83,7 @@ class Movie(MediaUpdater):
         images = self.media_provider.get_movie_images(metadata_id=self.metadata_id)
         if not images:
             return False
-        local_path = os.path.join(self.movie.directory,'folder.jpg')
+        local_path = self.get_image_path()
         if self.download_image(image_url=images['poster'],local_path=local_path):
             if not self.db.op.get_image_file_by_path(local_path=local_path):
                 image_file = self.db.op.create_image_file(

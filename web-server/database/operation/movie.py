@@ -1,4 +1,5 @@
 from database.operation.db_internal import dbi
+from sqlalchemy.dialects.postgresql import insert
 import api_models as am
 
 
@@ -12,6 +13,37 @@ def create_movie(name: str, release_year: int, directory: str):
         db.commit()
         db.refresh(dbm)
         return dbm
+
+
+def upsert_show_movie(
+    show_id: int,
+    shelf_id: int,
+    name: str,
+    release_year: int,
+    directory: str,
+    after_season: int | None,
+    after_episode: int | None,
+    update_placement: bool,
+):
+    with dbi.session() as db:
+        placement = {"after_season": after_season, "after_episode": after_episode}
+        updates = {"directory": directory}
+        if update_placement:
+            updates.update(placement)
+        statement = insert(dbi.dm.Movie).values(
+            show_id=show_id, name=name, release_year=release_year, directory=directory,
+            **(placement if update_placement else {}),
+        )
+        movie = db.scalars(
+            statement.on_conflict_do_update(
+                constraint="uq_movie_show_title_year", set_=updates,
+            ).returning(dbi.dm.Movie)
+        ).one()
+        if not db.query(dbi.dm.MovieShelf).filter_by(movie_id=movie.id, shelf_id=shelf_id).first():
+            db.add(dbi.dm.MovieShelf(movie_id=movie.id, shelf_id=shelf_id))
+        db.commit()
+        db.refresh(movie)
+        return movie
 
 
 def update_movie_remote_metadata_id(
@@ -85,6 +117,7 @@ def get_movie_by_name_and_year(name: str, release_year: int):
     with dbi.session() as db:
         return (
             db.query(dbi.dm.Movie)
+            .filter(dbi.dm.Movie.show_id.is_(None))
             .filter(dbi.dm.Movie.release_year == release_year)
             .filter(dbi.dm.Movie.name == name)
             .first()
@@ -94,7 +127,7 @@ def get_movie_by_name_and_year(name: str, release_year: int):
 def get_movie_by_directory(directory: str):
     needle = directory.removesuffix("/")
     with dbi.session() as db:
-        return db.query(dbi.dm.Movie).filter(dbi.dm.Movie.directory == needle).first()
+        return db.query(dbi.dm.Movie).filter_by(directory=needle, show_id=None).first()
 
 
 def get_movie_list_by_directory(directory: str):
@@ -138,6 +171,8 @@ def sql_row_to_api_result(row, load_files, watch_group):
     movie.id = row.movie_id
     movie.name = row.movie_name
     movie.created_at = row.movie_created_at
+    movie.after_season = row.after_season
+    movie.after_episode = row.after_episode
     if watch_group:
         movie.watched = bool(row.movie_watched_list)
 
@@ -238,6 +273,7 @@ def get_movie_list(
     load_files: bool = True,
     only_watched: bool = None,
     only_unwatched: bool = None,
+    show_id: int = None,
 ):
     if shelf_id != None and not ticket.is_allowed(shelf_id=shelf_id):
         return []
@@ -253,6 +289,8 @@ def get_movie_list(
         movie.id as movie_id,
         movie.name as movie_name,
         movie.created_at as movie_created_at,
+        movie.after_season,
+        movie.after_episode,
         {
             "array_remove(array_agg(watched.id),NULL) as movie_watched_list,"
             if watch_group
@@ -304,12 +342,12 @@ def get_movie_list(
             watched.client_device_user_id in ({watch_group})
             and watched.movie_id = movie.id
         )
-        left join movie_image_file as mif on mif.movie_id = movie.id
-        left join image_file as movie_image on mif.image_file_id = movie_image.id
         '''
             if watch_group
             else ""
         }
+        left join movie_image_file as mif on mif.movie_id = movie.id
+        left join image_file as movie_image on mif.image_file_id = movie_image.id
         {
             '''
         left join movie_video_file as mvf on mvf.movie_id = movie.id
@@ -323,6 +361,7 @@ def get_movie_list(
         left join movie_tag as mt on mt.movie_id = movie.id
         left join tag as tag on tag.id = mt.tag_id
         where 1=1
+            {"and movie.show_id = :show_id and exists (select 1 from movie_video_file where movie_id = movie.id)" if show_id is not None else ""}
             {f" and watched.id is null" if only_unwatched and watch_group else ""}
             {f" and watched.id is not null" if only_watched and watch_group else ""}
         group by
@@ -331,11 +370,13 @@ def get_movie_list(
             movie.id,
             movie.name
         order by
-            movie.name
+            movie.name,
+            movie.release_year,
+            movie.id
         {f"limit {dbi.config.search_results_per_shelf_limit}" if search_query else ""}
         """
 
-        cursor = db.execute(dbi.sql_text(raw_query))
+        cursor = db.execute(dbi.sql_text(raw_query), {"show_id": show_id})
         results = []
         raw_result_count = 0
         for xx in cursor:
@@ -343,7 +384,7 @@ def get_movie_list(
             model = sql_row_to_api_result(
                 row=xx, load_files=load_files, watch_group=watch_group
             )
-            if load_files and not model.has_images and not search_query:
+            if load_files and not model.has_images and not search_query and show_id is None:
                 continue
             if not ticket.is_allowed(tag_ids=model.tag_ids):
                 continue
@@ -593,7 +634,7 @@ def reset_movie_watch_count(ticket: dbi.dm.Ticket, movie_id: int):
         return True
 
 
-def get_unknown_movie_list(shelf_id: int = None):
+def get_unknown_movie_list(shelf_id: int = None, show_id: int = None):
     with dbi.session() as db:
         query = (
             db.query(dbi.dm.Movie)
@@ -605,6 +646,8 @@ def get_unknown_movie_list(shelf_id: int = None):
             query = query.join(dbi.dm.MovieShelf).filter(
                 dbi.dm.MovieShelf.shelf_id == shelf_id
             )
+        if show_id is not None:
+            query = query.filter(dbi.dm.Movie.show_id == show_id)
         query = query.filter(dbi.dm.Movie.remote_metadata_id == None)
         movies = query.all()
         results = []
