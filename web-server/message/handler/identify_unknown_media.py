@@ -3,6 +3,7 @@ from db import db
 
 from message.job_media_scope import JobMediaScope
 from message.child_job import create_child_job
+from message.handler.scan_shelf.show_movies_scan import is_show_movie_directory
 
 def handle(scope:JobMediaScope):
     db.op.update_job(job_id=scope.job_id, message=f"[WORKER] Handling an identify_unknown_media job")
@@ -10,9 +11,18 @@ def handle(scope:JobMediaScope):
     movies = []
     shows = []
     ticket = db.Ticket(ignore_watch_group=True)
+    directory_shelf = None
+    if scope.target_directory and (scope.is_directory() or scope.is_show()):
+        directory_shelf = db.op.get_shelf_for_directory(directory=scope.target_directory, ticket=ticket)
     if scope.is_unscoped():
         movies = db.op.get_unknown_movie_list()
         shows = db.op.get_unknown_show_list()
+    elif directory_shelf and is_show_movie_directory(scope.target_directory, directory_shelf):
+        movies = db.op.get_unknown_movie_list(
+            shelf_id=directory_shelf.id,
+            show_id=scope.target_id if scope.is_show() else None,
+            show_movie_directory=scope.target_directory,
+        )
     else:
         if scope.is_shelf():
             shelf = db.op.get_shelf_by_id(shelf_id=scope.target_id)
@@ -34,9 +44,8 @@ def handle(scope:JobMediaScope):
             show_episode = db.op.get_show_episode_by_id(ticket=ticket, episode_id=scope.target_id)
             shows = [show_episode.season.show]
 
-    movie_media_provider = scope.get_movie_media_provider()
-
     if len(movies) > 0:
+        movie_media_provider = scope.get_movie_media_provider()
         db.op.update_job(job_id=scope.job_id, message=f"Identifying {len(movies)} unknown movies")
         for movie in movies:
             db.op.update_job(job_id=scope.job_id, message=f"Searching media provider for movie {movie.directory}")
@@ -62,9 +71,8 @@ def handle(scope:JobMediaScope):
             else:
                 db.op.update_job(job_id=scope.job_id, message=f"Unable to identify {movie.directory}")
 
-    show_media_provider = scope.get_show_media_provider()
-
     if len(shows) > 0:
+        show_media_provider = scope.get_show_media_provider()
         db.op.update_job(job_id=scope.job_id, message=f"Identifying {len(shows)} unknown shows")
         for show in shows:
             db.op.update_job(job_id=scope.job_id, message=f"Searching media provider for show {show.directory}")

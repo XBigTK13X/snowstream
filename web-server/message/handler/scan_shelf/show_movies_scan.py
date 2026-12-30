@@ -1,3 +1,4 @@
+import os
 import re
 from pathlib import Path
 
@@ -12,11 +13,23 @@ SHOW_MOVIE_FILENAME = re.compile(
 )
 
 
-def get_show_movie_directory(file_path):
+def is_show_movie_directory(directory, shelf):
+    if shelf is None or shelf.kind != "Shows":
+        return False
+    path = Path(os.path.abspath(directory))
+    shelf_path = Path(os.path.abspath(shelf.local_path))
+    return (
+        path.name.lower() == "movie"
+        and path.parent != shelf_path
+        and path.parent.is_relative_to(shelf_path)
+    )
+
+
+def get_show_movie_directory(file_path, shelf):
     parent = Path(file_path).parent
     if parent.name.lower() == "metadata":
         parent = parent.parent
-    if parent.name.lower() == "movie" and parent.parent.name:
+    if is_show_movie_directory(parent, shelf):
         return parent
     return None
 

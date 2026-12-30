@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+
 from database.operation.db_internal import dbi
 import api_models as am
 
@@ -28,6 +31,16 @@ def get_shelf_list(ticket:dbi.dm.Ticket=None):
         if ticket != None and ticket.has_shelf_restrictions():
             query = query.filter(dbi.dm.Shelf.id.in_(ticket.shelf_ids))
         return query.all()
+
+
+def get_shelf_for_directory(directory, ticket=None):
+    target_path = Path(os.path.abspath(directory))
+    matches = {}
+    for shelf in get_shelf_list(ticket=ticket):
+        shelf_path = Path(os.path.abspath(shelf.local_path))
+        if target_path.is_relative_to(shelf_path):
+            matches.setdefault(shelf_path, shelf)
+    return matches[max(matches, key=lambda path: len(path.parts))] if matches else None
 
 
 def get_shelf_by_id(shelf_id: str):

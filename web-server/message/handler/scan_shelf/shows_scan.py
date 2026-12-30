@@ -2,6 +2,7 @@ import re
 import os
 import snow_media.nfo
 from enum import Flag, auto
+from functools import partial
 from log import log
 from pathlib import Path
 from db import db
@@ -10,6 +11,7 @@ from message.handler.scan_shelf.movies_scan import identify_movie_file_kind
 from message.handler.scan_shelf.show_movies_scan import (
     ShowMoviesScanHandler,
     get_show_movie_directory,
+    is_show_movie_directory,
     parse_show_movie_info,
 )
 
@@ -118,8 +120,8 @@ def parse_episode_file_info(matches):
     return result
 
 
-def parse_show_info(file_path: str):
-    movie_directory = get_show_movie_directory(file_path)
+def parse_show_info(file_path: str, shelf):
+    movie_directory = get_show_movie_directory(file_path, shelf)
     if movie_directory is not None:
         return parse_show_movie_info(file_path, movie_directory)
 
@@ -186,7 +188,7 @@ class ShowsScanHandler(ShelfScanner):
             scope=scope,
             shelf=shelf,
             identifier=identify_show_file_kind,
-            parser=parse_show_info,
+            parser=partial(parse_show_info, shelf=shelf),
             target_directory=target_directory
         )
         self.movies = ShowMoviesScanHandler(scope, shelf, self.get_or_create_show)
@@ -218,7 +220,12 @@ class ShowsScanHandler(ShelfScanner):
             if show.directory != info['directory']:
                 db.op.update_show_directory(show_id=show.id, directory=info['directory'])
             self.batch_lookup[show_slug] = {"show_id": show.id}
-            if not show.remote_metadata_id and self.scope.metadata_id and not self.scope.is_movie():
+            if (
+                not show.remote_metadata_id
+                and self.scope.metadata_id
+                and not self.scope.is_movie()
+                and not (self.target_directory and is_show_movie_directory(self.target_directory, self.shelf))
+            ):
                 db.op.update_show_remote_metadata_id(show_id=show.id, remote_metadata_id=self.scope.metadata_id)
         show_id = self.batch_lookup[show_slug]["show_id"]
         return show_slug, show_id

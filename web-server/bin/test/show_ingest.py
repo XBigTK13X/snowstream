@@ -1,8 +1,12 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
+import database.operation.shelf as shelves
+import message.handler.identify_unknown_media as identify
+import message.handler.scan_shelves_content as scan
 import message.handler.scan_shelf.shows_scan as shows
 from log import log
+from message.job_media_scope import JobMediaScope
 
 def test_copy_paste_regex():
     log.info('')
@@ -15,7 +19,9 @@ def test_copy_paste_regex():
     assert True
 
 def get_show_info(file_path:str):
-    return shows.parse_show_info(file_path)
+    shelf_directory = "/library/shows" if file_path.startswith("/library/shows/") else "/mnt/j-media/tv"
+    shelf = SimpleNamespace(kind="Shows", local_path=shelf_directory)
+    return shows.parse_show_info(file_path, shelf)
 
 def test_show():
     info = get_show_info('/mnt/j-media/tv/anime/precure/Delicious Party♡Pretty Cure/folder.jpg')
@@ -151,7 +157,8 @@ def test_scan_links_show_movies_to_movie_records(monkeypatch):
     monkeypatch.setattr(shows.snow_media.nfo, "nfo_path_to_dict", lambda path: {"tmdbid": "14"})
 
     scope = SimpleNamespace(job_id=1, season_directories=None, metadata_id=None, is_movie=lambda: False)
-    scanner = shows.ShowsScanHandler(scope=scope, shelf=SimpleNamespace(id=2))
+    shelf = SimpleNamespace(id=2, kind="Shows", local_path="/library/shows")
+    scanner = shows.ShowsScanHandler(scope=scope, shelf=shelf)
     scanner.file_lookup["video"] = [f"{directory}/S01E003 - Example Film (2024).mkv"]
     scanner.file_lookup["metadata"] = [f"{directory}/Example Film (2024).nfo"]
     assert scanner.ingest_videos()
@@ -168,3 +175,101 @@ def test_scan_links_show_movies_to_movie_records(monkeypatch):
         movie_id=13, remote_metadata_id=14, remote_metadata_source="themoviedb"
     )
     operations.create_show_episode.assert_not_called()
+
+
+def test_movie_folder_scan_identifies_each_film_as_a_movie(monkeypatch):
+    show_directory = "/library/shows/Example Show"
+    movie_directory = f"{show_directory}/Movie"
+    shelf = SimpleNamespace(id=2, kind="Shows", name="Shows", local_path="/library/shows")
+    show = SimpleNamespace(id=10, directory=show_directory, remote_metadata_id=None)
+    first_movie = SimpleNamespace(
+        id=13, directory=movie_directory, name="First Film", release_year=2024,
+    )
+    second_movie = SimpleNamespace(
+        id=14, directory=movie_directory, name="Second Film", release_year=2025,
+    )
+    operations = Mock()
+    operations.get_shelf_for_directory.return_value = shelf
+    operations.get_show_by_name.return_value = show
+    operations.upsert_show_movie.side_effect = [first_movie, second_movie]
+    operations.get_movie_video_file.return_value = None
+    operations.get_unknown_movie_list.return_value = [first_movie, second_movie]
+    monkeypatch.setattr(shows.db, "op", operations)
+    monkeypatch.setattr(shows.os, "walk", Mock(return_value=[(movie_directory, [], [
+        "S01E003 - First Film (2024).mkv", "Second Film (2025).mkv",
+    ])]))
+    scan_child_job = Mock()
+    monkeypatch.setattr(scan, "create_child_job", scan_child_job)
+
+    assert scan.handle(JobMediaScope(1, {
+        "target_kind": "directory",
+        "target_directory": movie_directory,
+        "metadata_id": 99,
+        "spawn_subjob": "update_media_files",
+    }))
+    scan_child_job.assert_called_once()
+    assert scan_child_job.call_args.kwargs["name"] == "identify_unknown_media"
+    operations.create_show_episode.assert_not_called()
+    operations.update_show_remote_metadata_id.assert_not_called()
+    operations.update_movie_remote_metadata_id.assert_not_called()
+
+    movie_provider = Mock()
+    movie_provider.identify.side_effect = [
+        [{"name": "First Film", "remote_id": 101, "remote_id_source": "themoviedb"}],
+        [{"name": "Second Film", "remote_id": 102, "remote_id_source": "themoviedb"}],
+    ]
+    identify_child_job = Mock()
+    monkeypatch.setattr(identify, "create_child_job", identify_child_job)
+    monkeypatch.setattr(JobMediaScope, "get_movie_media_provider", Mock(return_value=movie_provider))
+    show_provider = Mock()
+    monkeypatch.setattr(JobMediaScope, "get_show_media_provider", show_provider)
+
+    assert identify.handle(JobMediaScope(2, scan_child_job.call_args.kwargs["payload"]))
+    operations.get_unknown_movie_list.assert_called_once_with(
+        shelf_id=2, show_id=None, show_movie_directory=movie_directory,
+    )
+    assert movie_provider.identify.call_args_list == [
+        call(kind="Movie", query="First Film", year=2024),
+        call(kind="Movie", query="Second Film", year=2025),
+    ]
+    assert [
+        (job.kwargs["name"], job.kwargs["payload"]["target_kind"],
+         job.kwargs["payload"]["target_id"], job.kwargs["payload"]["metadata_id"])
+        for job in identify_child_job.call_args_list
+    ] == [("update_media_files", "movie", 13, 101), ("update_media_files", "movie", 14, 102)]
+    show_provider.assert_not_called()
+
+
+def test_movies_shelf_named_movie_uses_standalone_movie_scanner(monkeypatch):
+    shelf_root = "/library/Movie"
+    film_directory = f"{shelf_root}/First Film (2024)"
+    show_shelf = SimpleNamespace(id=1, kind="Shows", name="Shows", local_path="/library")
+    movie_shelf = SimpleNamespace(id=2, kind="Movies", name="Movie", local_path=f"{shelf_root}/")
+    movie = SimpleNamespace(id=13, directory=film_directory, remote_metadata_id=None)
+    operations = Mock()
+    operations.get_shelf_for_directory.side_effect = shelves.get_shelf_for_directory
+    operations.get_movie_by_name_and_year.return_value = movie
+    operations.get_movie_video_file.return_value = None
+    monkeypatch.setattr(shelves, "get_shelf_list", Mock(return_value=[show_shelf, movie_shelf]))
+    monkeypatch.setattr(scan.db, "op", operations)
+    monkeypatch.setattr(shows.os, "walk", Mock(return_value=[
+        (film_directory, [], ["First Film (2024).mkv"]),
+    ]))
+    scan_child_job = Mock()
+    monkeypatch.setattr(scan, "create_child_job", scan_child_job)
+
+    scope = JobMediaScope(1, {"target_kind": "directory", "target_directory": shelf_root})
+    assert scan.handle(scope)
+    operations.get_movie_by_name_and_year.assert_called_once_with(name="First Film", release_year="2024")
+    operations.create_movie_video_file.assert_called_once()
+    operations.upsert_show_movie.assert_not_called()
+    scan_child_job.assert_not_called()
+
+    assert identify.handle(scope)
+    operations.get_unknown_movie_list.assert_not_called()
+
+
+def test_movie_named_show_directly_under_shows_shelf_uses_episode_parser():
+    info = get_show_info("/library/shows/Movie/S01E003 - Pilot (2024).mkv")
+    assert info["show_name"] == "Movie"
+    assert info["asset_scope"] == shows.AssetScope.EPISODE

@@ -1,3 +1,5 @@
+import os
+
 from database.operation.db_internal import dbi
 from sqlalchemy.dialects.postgresql import insert
 import api_models as am
@@ -634,7 +636,9 @@ def reset_movie_watch_count(ticket: dbi.dm.Ticket, movie_id: int):
         return True
 
 
-def get_unknown_movie_list(shelf_id: int = None, show_id: int = None):
+def get_unknown_movie_list(
+    shelf_id: int = None, show_id: int = None, show_movie_directory: str = None
+):
     with dbi.session() as db:
         query = (
             db.query(dbi.dm.Movie)
@@ -648,12 +652,17 @@ def get_unknown_movie_list(shelf_id: int = None, show_id: int = None):
             )
         if show_id is not None:
             query = query.filter(dbi.dm.Movie.show_id == show_id)
+        if show_movie_directory is not None:
+            query = query.filter(
+                dbi.dm.Movie.show_id.is_not(None),
+                dbi.dm.Movie.directory == os.path.normpath(show_movie_directory),
+            )
         query = query.filter(dbi.dm.Movie.remote_metadata_id == None)
         movies = query.all()
         results = []
         for movie in movies:
             if movie.video_files and (
-                not movie.image_files or not movie.metadata_files
+                show_movie_directory is not None or not movie.image_files or not movie.metadata_files
             ):
                 results.append(movie)
         return results

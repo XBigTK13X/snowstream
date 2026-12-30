@@ -1,9 +1,12 @@
+import os
+
 from db import db
 
 from message.child_job import create_child_job
 from message.job_media_scope import JobMediaScope
 
 from message.handler.scan_shelf.movies_scan import MoviesScanHandler
+from message.handler.scan_shelf.show_movies_scan import is_show_movie_directory
 from message.handler.scan_shelf.shows_scan import ShowsScanHandler
 from message.handler.scan_shelf.keepsakes_scan import KeepsakesScanHandler
 
@@ -26,9 +29,12 @@ def handle(scope:JobMediaScope):
         if scope.is_shelf():
             shelves = [db.op.get_shelf_by_id(shelf_id=scope.target_id)]
         elif scope.is_directory():
-            shelves = db.op.get_shelf_list(ticket=ticket)
-            shelves = [xx for xx in shelves if xx.local_path in scope.target_directory]
-            is_show = shelves[0].kind == 'Shows'
+            shelf = db.op.get_shelf_for_directory(directory=scope.target_directory, ticket=ticket)
+            if not shelf:
+                db.op.update_job(job_id=scope.job_id, message=f"No shelf contains {scope.target_directory}")
+                return False
+            shelves = [shelf]
+            is_show = shelf.kind == 'Shows'
             target_directory = scope.target_directory
         elif scope.is_movie():
             movie = db.op.get_movie_by_id(ticket=ticket,movie_id=scope.target_id)
@@ -53,8 +59,10 @@ def handle(scope:JobMediaScope):
     results = {}
     handlers = []
     for shelf in shelves:
-        if target_directory and not shelf.local_path in target_directory:
-            continue
+        if target_directory:
+            shelf_path = os.path.abspath(shelf.local_path)
+            if os.path.commonpath((shelf_path, os.path.abspath(target_directory))) != shelf_path:
+                continue
         db.op.update_job(job_id=scope.job_id,message=f"Scanning content for shelf [{shelf.name}->{shelf.kind}]")
         handler = shelf_handlers[shelf.kind](scope=scope, shelf=shelf, target_directory=target_directory)
 
@@ -83,6 +91,20 @@ def handle(scope:JobMediaScope):
         db.op.update_job(job_id=scope.job_id,message=f"Organizing [{handler.shelf.name} -> {handler.shelf.kind}] files into the library")
         handler.organize()
 
+    if (
+        (scope.is_directory() or scope.is_show())
+        and scope.target_directory
+        and any(is_show_movie_directory(scope.target_directory, handler.shelf) for handler in handlers)
+    ):
+        create_child_job(name='identify_unknown_media', payload={
+            'target_kind': 'show' if scope.is_show() else 'directory',
+            'target_id': scope.target_id if scope.is_show() else None,
+            'target_directory': scope.target_directory,
+            'metadata_source': scope.metadata_source,
+            'skip_existing': scope.skip_existing is not False,
+            'is_subjob': True,
+        })
+        return True
 
     if scope.spawn_subjob and scope.spawn_subjob == 'update_media_files':
         input = {
