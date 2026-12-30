@@ -219,7 +219,7 @@ export function usePlayerActions() {
             videoFile: videoFile,
             videoLoaded: true,
             videoLoading: false,
-            isPlaying: playerKind !== 'web' && !currentState.controlsVisible,
+            isPlaying: playerKind !== 'web' && !currentState.controlsVisible && !currentState.zoomEditing,
             videoTitle: response.name || '',
             durationSeconds: response.durationSeconds || 0,
             mediaTracks: response.tracks || null,
@@ -309,10 +309,23 @@ export function usePlayerActions() {
     const onResumeVideo = () => {
         Snow.hideSystemUi()
         const currentState = getHubState()
-        if (liveProgressRef.current) {
-            liveProgressRef.current.at = Date.now()
+        const resume = { controlsVisible: false, zoomEditing: false, isPlaying: true }
+        if (currentState.live && currentState.videoUrl && !currentState.isPlaying) {
+            const streamUrl = new URL(currentState.videoUrl)
+            const resumeCount = Number(streamUrl.searchParams.get('resume')) + 1
+            streamUrl.searchParams.set('resume', String(resumeCount))
+            playbackSettledRef.current = false
+            liveProgressRef.current = { at: Date.now(), position: null, firstPosition: null }
+            sendHubData({
+                ...resume,
+                videoUrl: streamUrl.toString(),
+                isVideoViewReady: false,
+                playbackSettled: false,
+                statusMessages: ['Returning to live']
+            }, 'player.liveResumed')
+            return
         }
-        sendHubData({ controlsVisible: false, zoomEditing: false, isPlaying: true }, 'player.resumed')
+        sendHubData(resume, 'player.resumed')
 
         if (currentState.completeOnResume) {
             return onPlaybackComplete()
@@ -544,7 +557,7 @@ export function usePlayerActions() {
         const nextMessages = [...(currentState.statusMessages || []), 'Player engine ready', readyStatus]
         sendHubData({
             isVideoViewReady: true,
-            isPlaying: !currentState.live || !currentState.controlsVisible,
+            isPlaying: !currentState.live || (!currentState.controlsVisible && !currentState.zoomEditing),
             statusMessages: nextMessages
         }, 'player.viewReady')
     }
@@ -613,12 +626,13 @@ export function usePlayerActions() {
                 }
 
                 if (reuseConnection && recovery.attempts === 1) {
+                    const latest = getHubState()
                     liveProgressRef.current = { at: Date.now(), position: null, firstPosition: null }
                     sendHubData({
                         videoUrl: current.videoUrl,
                         videoLoading: false,
                         videoLoaded: true,
-                        isPlaying: current.playerKind !== 'web' && !getHubState().controlsVisible
+                        isPlaying: current.playerKind !== 'web' && !latest.controlsVisible && !latest.zoomEditing
                     }, 'player.liveReattached')
                     return
                 }
