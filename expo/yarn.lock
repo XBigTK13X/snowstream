@@ -1421,10 +1421,10 @@
   dependencies:
     expo-build-properties "57.0.9"
 
-"@snowsuite/expo-snowui@^1.9.0":
-  version "1.9.0"
-  resolved "http://beast.9914.us:4873/@snowsuite/expo-snowui/-/expo-snowui-1.9.0.tgz#c58ec73c0d7e9a0065032a1e3fbbdeb3a8c11d9d"
-  integrity sha512-vCemi52013wDKcnDRFJ8x+LC+tfvcN9dX5GNulj7f4obieRP57ViTxloQum+LofqV/ml3INffsxQug5n8xbh0g==
+"@snowsuite/expo-snowui@^1.9.1":
+  version "1.9.1"
+  resolved "http://beast.9914.us:4873/@snowsuite/expo-snowui/-/expo-snowui-1.9.1.tgz#f8743b7e9b00e3a249601ef084f83d8a991f586e"
+  integrity sha512-pykJSmJ+i8ssKjjwbRd6nt+CtM9dCtYwg2NeBA+UA8pqB50SnG29P2U/pdPDuw3+KONOk7A7SWhbcYqhV4kKYQ==
   dependencies:
     "@sentry/react-native" "^7.11.0"
     expo "57.0.11"
