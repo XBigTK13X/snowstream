@@ -69,6 +69,7 @@ export default function EpisodeListPage() {
             getPageTitle={getPageTitle}
             loadItems={loadItems}
             gridKind="screencap"
+            toggleShowSpoilers
             getJobTarget={getJobTarget}
             watchAll={watchAll}
             shuffleAll={shuffleAll}

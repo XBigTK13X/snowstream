@@ -7,11 +7,13 @@ export function SnowScreencapGrid(props) {
     const { apiClient, navToItem } = useAppContext()
     const { SnowStyle } = Snow.useSnowContext(props)
 
+    const hideSpoilers = (item) => !props.showSpoilers && !props.disableWatched && !item.watched
+
     const getImageUrl = (item) => {
         if (item.model_kind === 'movie') {
             return item.poster_image?.thumbnail_web_path
         }
-        if (!props.disableWatched && !item.watched) {
+        if (hideSpoilers(item)) {
             return null
         }
         let thumbnailUrl = null
@@ -27,7 +29,7 @@ export function SnowScreencapGrid(props) {
         if (item.model_kind === 'movie') {
             return null
         }
-        if (!props.disableWatched && !item.watched) {
+        if (hideSpoilers(item)) {
             return Asset.image.spoiler.screencap
         }
         return null
@@ -41,7 +43,7 @@ export function SnowScreencapGrid(props) {
         if (item.model_kind === 'movie') {
             return item.name
         }
-        if (!props.disableWatched && !item.watched) {
+        if (hideSpoilers(item)) {
             return item?.name?.split(' - ')[0]
         }
         return item.name

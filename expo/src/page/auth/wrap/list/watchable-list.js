@@ -1,7 +1,7 @@
 import { C, useAppContext } from 'snowstream'
 
 export function WatchableListPage(props) {
-    const { navPush, currentRoute, emitHubEvent } = C.useSnowContext()
+    const { navPush, navUpdate, currentRoute, emitHubEvent } = C.useSnowContext()
     const { isAdmin, apiClient, routes } = useAppContext()
 
     const [shelf, setShelf] = C.React.useState(null)
@@ -10,6 +10,7 @@ export function WatchableListPage(props) {
     const [reversed, setReversed] = C.React.useState(false)
 
     const shelfId = currentRoute.routeParams.shelfId
+    const showSpoilers = props.toggleShowSpoilers && currentRoute.routeParams.showSpoilers === 'true'
     let loadingName = currentRoute.routeParams?.shelfName ?? shelfId
     if (currentRoute.routeParams?.showName) {
         loadingName = currentRoute.routeParams?.showName
@@ -125,6 +126,16 @@ export function WatchableListPage(props) {
                 />
             ))
         }
+        if (props.toggleShowSpoilers) {
+            buttons.push((
+                <C.SnowTextButton
+                    key="toggle-spoilers"
+                    title={showSpoilers ? 'Hide Spoilers' : 'Show Spoilers'}
+                    selected={showSpoilers}
+                    onPress={() => navUpdate({ showSpoilers: showSpoilers ? 'false' : 'true' })}
+                />
+            ))
+        }
         if (isAdmin && props.getJobTarget) {
             buttons.push((
                 <C.SnowCreateJobButton
@@ -144,7 +155,13 @@ export function WatchableListPage(props) {
                 <C.SnowGrid focusKey="admin-buttons">
                     {buttons}
                 </C.SnowGrid>
-                <Grid focusStart focusKey="watchable-items" overlayTitle={props.overlayTitle} items={displayedItems} />
+                <Grid
+                    focusStart
+                    focusKey="watchable-items"
+                    overlayTitle={props.overlayTitle}
+                    items={displayedItems}
+                    showSpoilers={showSpoilers}
+                />
             </C.SnowView>
         )
     }
