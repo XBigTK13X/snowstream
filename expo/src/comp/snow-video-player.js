@@ -180,7 +180,7 @@ export default function SnowVideoPlayer(props) {
     React.useEffect(() => {
         const canShowOverlay = Platform.OS === 'web' ? !isMuted : true
 
-        if (videoUrl && isVideoViewReady && isPlaying && !controlsVisible && canShowOverlay) {
+        if (videoUrl && isVideoViewReady && !controlsVisible && canShowOverlay) {
             openOverlay({
                 props: {
                     canFocus: true,
@@ -199,7 +199,7 @@ export default function SnowVideoPlayer(props) {
         } else {
             closeOverlay()
         }
-    }, [videoUrl, isVideoViewReady, isPlaying, controlsVisible, isMuted])
+    }, [videoUrl, isVideoViewReady, controlsVisible, isMuted])
 
     React.useEffect(() => {
         if (controlsVisible && videoUrl) {
