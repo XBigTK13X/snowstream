@@ -4,7 +4,7 @@ import sys
 
 class Config:
     def __init__(self):
-        self.server_version = "1.7.21"
+        self.server_version = "1.8.0"
         self.server_build_date = "December 29, 2026"
         self.server_build_dev_number = 1
         self.app_data_dir = ".snowstream/"
