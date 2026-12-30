@@ -57,9 +57,11 @@ export function usePlayerActions() {
     const handlersRef = React.useRef({})
     const logsRef = React.useRef([])
     const activeSessionRef = React.useRef(0)
+    const completingSessionRef = React.useRef(null)
     const closingLiveRef = React.useRef(Promise.resolve())
     const playbackSettledRef = React.useRef(false)
     const targetSeekRef = React.useRef(0)
+    const latestProgressRef = React.useRef(null)
     const liveProgressRef = React.useRef(null)
     const liveStatusRequestRef = React.useRef(null)
     const liveRecoveryRef = React.useRef(null)
@@ -258,6 +260,7 @@ export function usePlayerActions() {
 
         targetSeekRef.current = initialSeekSeconds
         playbackSettledRef.current = false
+        latestProgressRef.current = null
         liveRecoveryRef.current = { attempts: 0, running: false }
         liveProgressRef.current = null
         loadRequestRef.current = null
@@ -312,7 +315,7 @@ export function usePlayerActions() {
         sendHubData({ controlsVisible: false, zoomEditing: false, isPlaying: true }, 'player.resumed')
 
         if (currentState.completeOnResume) {
-            onPlaybackComplete()
+            return onPlaybackComplete()
         }
         if (!currentState.live && currentState.transcodeOnResume) {
             onTranscodeSeek()
@@ -326,6 +329,7 @@ export function usePlayerActions() {
 
         targetSeekRef.current = seekTarget
         playbackSettledRef.current = false
+        latestProgressRef.current = null
 
         addLog({ kind: 'snowstream', message: `transcode triggered seek to ${seekTarget}s` })
 
@@ -353,6 +357,7 @@ export function usePlayerActions() {
 
     const onProgress = async (nextProgressSeconds, source, nextProgressPercent) => {
         const currentState = getHubState()
+        const currentSession = activeSessionRef.current
         if (currentState.live) {
             if (currentState.videoUrl && source === 'player-event' && Number.isFinite(nextProgressSeconds)) {
                 const progress = liveProgressRef.current
@@ -383,12 +388,19 @@ export function usePlayerActions() {
         }
 
         if (source === 'player-event') {
+            if (!Number.isFinite(resolvedSeconds) || completingSessionRef.current === currentSession) {
+                return
+            }
             if (!playbackSettledRef.current) {
                 if (targetSeekRef.current > 0 && resolvedSeconds < targetSeekRef.current - 3) {
                     return
                 }
                 playbackSettledRef.current = true
             }
+        }
+
+        if (source === 'player-event' || source === 'manual-seek') {
+            latestProgressRef.current = resolvedSeconds
         }
 
         const isTerminalEvent = source === 'playback-complete' || source === 'manual-seek'
@@ -415,7 +427,6 @@ export function usePlayerActions() {
         }
 
         if (playbackSettledRef.current && currentState.durationSeconds > 0 && resolvedSeconds > 0 && handlersRef.current.updateProgress && apiClient) {
-            const currentSession = activeSessionRef.current
             const isWatched = await handlersRef.current.updateProgress(
                 apiClient,
                 routeParams,
@@ -431,29 +442,38 @@ export function usePlayerActions() {
             }
         }
 
-        sendHubData(patch, 'player.progressUpdated')
+        if (currentSession === activeSessionRef.current) {
+            sendHubData(patch, 'player.progressUpdated')
+        }
     }
 
     const onPlaybackComplete = async () => {
         const currentState = getHubState()
+        const currentSession = activeSessionRef.current
 
         if (currentState.live) {
             return checkLivePlayback({ message: 'The live stream ended.' })
         }
-        if (currentState.playbackFailed || !playbackSettledRef.current) {
+        if (currentState.playbackFailed || !playbackSettledRef.current || completingSessionRef.current === currentSession) {
             return
         }
 
+        const currentProgress = latestProgressRef.current ?? currentState.progressSeconds ?? 0
         if (currentState.durationSeconds > 0) {
-            const currentProgress = currentState.progressSeconds || 0
-            const completionThreshold = currentState.durationSeconds * 0.85
+            const completionThreshold = Math.floor(currentState.durationSeconds * 0.85)
             if (currentProgress < completionThreshold) {
                 return
             }
         }
 
-        const finalDuration = currentState.durationSeconds || currentState.progressSeconds || 0
-        await onProgress(finalDuration, 'playback-complete', 1.0)
+        completingSessionRef.current = currentSession
+        const finalDuration = currentState.durationSeconds || currentProgress
+        await onProgress(finalDuration, 'playback-complete', 1.0).catch((error) => {
+            addLog({ kind: 'snowstream', message: 'Unable to save completed playback progress', error })
+        })
+        if (currentSession !== activeSessionRef.current) {
+            return
+        }
 
         if (handlersRef.current.onComplete && apiClient) {
             return handlersRef.current.onComplete(apiClient, routes, navPush)
@@ -552,7 +572,7 @@ export function usePlayerActions() {
                 addLog(eventInfo)
             }
             if (eventInfo?.data?.event === 'onEnd') {
-                onPlaybackComplete()
+                return onPlaybackComplete()
             }
         }
     }
@@ -686,6 +706,7 @@ export function usePlayerActions() {
         activeSessionRef.current += 1
         playbackSettledRef.current = false
         targetSeekRef.current = 0
+        latestProgressRef.current = null
         liveProgressRef.current = null
         liveRecoveryRef.current = null
         loadRequestRef.current = null
