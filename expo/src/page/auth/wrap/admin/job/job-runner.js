@@ -27,6 +27,8 @@ export default function ShelfEditPage() {
     const { navPush, currentRoute } = Snow.useSnowContext()
     const { apiClient, routes } = useAppContext()
     const [highlightedJob, setHighlightedJob] = C.React.useState(null)
+    const [actionStatus, setActionStatus] = C.React.useState(null)
+    const actionRunning = C.React.useRef(false)
 
     const [form, setForm] = C.React.useState({
         episodeOrder: currentRoute.routeParams.episodeOrder ?? '',
@@ -104,11 +106,9 @@ export default function ShelfEditPage() {
         return apiCall(details)
     }
 
-    const buttons = [
+    const jobButtons = [
         { name: 'Apply Directory Tag', apiCall: apiClient.createJobApplyDirectoryTag },
         { name: 'Clean File Records', apiCall: apiClient.createJobCleanFileRecords },
-        { name: 'Close Transcode Sessions', apiCall: apiClient.closeAllTranscodeSessions },
-        { name: 'Delete Cached Text', apiCall: apiClient.deleteAllCachedText },
         { name: 'Delete Media Records', apiCall: apiClient.createJobDeleteMediaRecords },
         { name: 'Identify Unknown Media', apiCall: apiClient.createJobIdentifyUnknownMedia },
         { name: 'Read Media Files', apiCall: apiClient.createJobReadMediaFiles },
@@ -119,6 +119,30 @@ export default function ShelfEditPage() {
         { name: 'Scan Shelves', apiCall: apiClient.createJobShelvesScan },
         { name: 'Update Media Files', apiCall: apiClient.createJobUpdateMediaFiles },
     ]
+
+    const actionButtons = [
+        { name: 'Close Transcode Sessions', apiCall: apiClient.closeAllTranscodeSessions },
+        { name: 'Delete Cached Text', apiCall: apiClient.deleteAllCachedText },
+        { name: 'Pause Sonarr Webhook', apiCall: apiClient.pauseSonarrWebhook },
+        { name: 'Resume Sonarr Webhook', apiCall: apiClient.resumeSonarrWebhook },
+    ]
+
+    const runAction = async (item) => {
+        if (actionRunning.current) {
+            return
+        }
+
+        actionRunning.current = true
+        setActionStatus(`${item.name} in progress`)
+        try {
+            const succeeded = await item.apiCall()
+            setActionStatus(succeeded ? `${item.name} completed` : `${item.name} failed`)
+        } catch {
+            setActionStatus(`${item.name} failed`)
+        } finally {
+            actionRunning.current = false
+        }
+    }
 
     const applyExtractScreenshotsPreset = () => {
         setForm((prev) => ({
@@ -163,22 +187,24 @@ export default function ShelfEditPage() {
         />
     }
 
-    const renderItem = (item) => {
+    const renderActionItem = (item) => {
+        return <C.SnowTextButton tall title={item.name} onPress={() => runAction(item)} />
+    }
+
+    const renderJobItem = (item) => {
         return <C.SnowTextButton
             tall
             style={item.name === highlightedJob ? styles.highlightedJobButton : null}
             title={item.name}
             onPress={() => {
                 createJob(item.apiCall).then(job => {
-                    if (item.name !== 'Delete Cached Text') {
-                        navPush({
-                            path: routes.adminJobDetails,
-                            params: {
-                                jobId: job.id
-                            },
-                            func: false
-                        })
-                    }
+                    navPush({
+                        path: routes.adminJobDetails,
+                        params: {
+                            jobId: job.id
+                        },
+                        func: false
+                    })
                 })
             }}
         />
@@ -200,8 +226,16 @@ export default function ShelfEditPage() {
                 focusStart
                 focusKey="page-entry"
                 itemsPerRow={4}
-                items={buttons}
-                renderItem={renderItem} />
+                items={jobButtons}
+                renderItem={renderJobItem} />
+            <C.SnowBreak />
+            <C.SnowLabel>Action</C.SnowLabel>
+            <C.SnowGrid
+                focusKey="actions"
+                itemsPerRow={4}
+                items={actionButtons}
+                renderItem={renderActionItem} />
+            {actionStatus && <C.SnowLabel>{actionStatus}</C.SnowLabel>}
             <C.SnowBreak />
             <C.SnowLabel>Presets</C.SnowLabel>
             <C.SnowGrid

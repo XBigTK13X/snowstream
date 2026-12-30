@@ -1034,6 +1034,17 @@ def auth_required(router):
         db.op.delete_all_cached_text()
         return True
 
+    @router.post("/hook/sonarr/state", tags=["Admin"])
+    async def set_sonarr_webhook_state(
+        request: Request,
+        paused: bool,
+        auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
+    ):
+        if not auth_user.is_admin():
+            return False
+        request.app.state.sonarr_webhook_paused = paused
+        return True
+
     @router.post("/display-cleanup-rule", tags=["Admin"])
     def save_display_cleanup_rule(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
@@ -1223,6 +1234,8 @@ def no_auth_required(router):
         headers = dict(request.headers)
         if not "apikey" in headers or headers["apikey"] != "scanner":
             return False
+        if kind == "show" and getattr(request.app.state, "sonarr_webhook_paused", False):
+            return True
         body = await request.json()
         is_show = kind == "show" and "series" in body and "path" in body["series"]
         is_movie = kind == "movie" and "movie" in body and "folderPath" in body["movie"]

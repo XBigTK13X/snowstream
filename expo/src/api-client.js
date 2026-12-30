@@ -571,6 +571,14 @@ export class ApiClient {
         return this.delete('/cached/text')
     }
 
+    pauseSonarrWebhook = () => {
+        return this.post('/hook/sonarr/state?paused=true')
+    }
+
+    resumeSonarrWebhook = () => {
+        return this.post('/hook/sonarr/state?paused=false')
+    }
+
     getDisplayCleanupRuleList = () => {
         return this.get('/display-cleanup-rule/list')
     }
