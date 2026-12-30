@@ -33,15 +33,13 @@ export function WatchableListPage(props) {
             props.loadItems(apiClient, shelfId, showPlaylisted)
                 .then((response) => {
                     setItems(response)
-                    if (response.length === 0) {
-                        if (!showPlaylisted) {
-                            setTogglePlaylistedEnabled(false)
-                            setShowPlaylisted(true)
-                            props.loadItems(apiClient, shelfId, true)
-                                .then((innerResponse) => {
-                                    setItems(innerResponse)
-                                })
-                        }
+                    if (response?.length === 0 && props.toggleShowPlaylisted && !showPlaylisted) {
+                        setTogglePlaylistedEnabled(false)
+                        setShowPlaylisted(true)
+                        props.loadItems(apiClient, shelfId, true)
+                            .then((innerResponse) => {
+                                setItems(innerResponse)
+                            })
                     }
                 })
         }
@@ -98,12 +96,7 @@ export function WatchableListPage(props) {
             setReversed((previous) => !previous)
         }
 
-        let gridItems = items
-        if (movies) {
-            const specials = items.filter((item) => item.season_order_counter === 0)
-            const seasons = items.filter((item) => item.season_order_counter !== 0)
-            gridItems = [...specials, ...movies, ...seasons]
-        }
+        const gridItems = props.getGridItems ? props.getGridItems(items, movies) : items
         const displayedItems = reversed ? [...gridItems].reverse() : gridItems
 
         const buttons = []
@@ -132,7 +125,7 @@ export function WatchableListPage(props) {
                 />
             ))
         }
-        if (isAdmin) {
+        if (isAdmin && props.getJobTarget) {
             buttons.push((
                 <C.SnowCreateJobButton
                     key="create-job"
@@ -154,6 +147,10 @@ export function WatchableListPage(props) {
                 <Grid focusStart focusKey="watchable-items" overlayTitle={props.overlayTitle} items={displayedItems} />
             </C.SnowView>
         )
+    }
+
+    if (shelf && items?.length === 0 && props.emptyMessage) {
+        return <C.SnowLabel center>{props.emptyMessage}</C.SnowLabel>
     }
 
     return <C.SnowLabel center>Loading {loadingName}.</C.SnowLabel>

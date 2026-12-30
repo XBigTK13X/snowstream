@@ -7,6 +7,18 @@ export default function EpisodeListPage() {
     const showName = currentRoute.routeParams.showName
     const seasonId = currentRoute.routeParams.seasonId
     const seasonOrder = currentRoute.routeParams.seasonOrder
+    const showId = currentRoute.routeParams.showId
+
+    if (currentRoute.routeParams.seasonKind === 'movies') {
+        return (
+            <WatchableListPage
+                key={`movies-${showId}`}
+                getPageTitle={() => showName ? `Movies for ${showName}` : 'Movies'}
+                loadItems={(apiClient) => apiClient.getShowMovies(showId)}
+                emptyMessage="No movies found for this show."
+            />
+        )
+    }
 
     const getPageTitle = (shelf, items) => {
         const movieCount = items.filter((item) => item.model_kind === 'movie').length
@@ -50,6 +62,7 @@ export default function EpisodeListPage() {
 
     return (
         <WatchableListPage
+            key={`season-${seasonId}`}
             getRemoteId={getRemoteId}
             getRemoteSource={getRemoteSource}
             kind="Season"

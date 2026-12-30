@@ -6,8 +6,7 @@ import { WatchableListPage } from './watchable-list'
 export default function SeasonListPage() {
     const { currentRoute } = C.useSnowContext()
 
-    const showId = currentRoute.routeParams.showId
-    const showName = currentRoute.routeParams.showName
+    const { shelfId, showId, showName } = currentRoute.routeParams
 
     const getPageTitle = (shelf, items, movies) => {
         const counts = []
@@ -26,6 +25,25 @@ export default function SeasonListPage() {
 
     const loadMovies = (apiClient) => {
         return apiClient.getShowMovies(showId)
+    }
+
+    const getGridItems = (seasons, movies) => {
+        if (!movies.length) {
+            return seasons
+        }
+
+        const specials = seasons.filter((season) => season.season_order_counter === 0)
+        const numberedSeasons = seasons.filter((season) => season.season_order_counter !== 0)
+        const movieSeason = {
+            id: `movies-${showId}`,
+            model_kind: 'show_movie_season',
+            name: 'Movies',
+            shelf_id: shelfId,
+            show_id: showId,
+            show_name: showName,
+            poster_image: movies.find((movie) => movie.poster_image?.thumbnail_web_path)?.poster_image
+        }
+        return [...specials, movieSeason, ...numberedSeasons]
     }
 
     const getJobTarget = () => {
@@ -67,6 +85,7 @@ export default function SeasonListPage() {
             getPageTitle={getPageTitle}
             loadItems={loadItems}
             loadMovies={loadMovies}
+            getGridItems={getGridItems}
             getJobTarget={getJobTarget}
             watchAll={watchAll}
             shuffleAll={shuffleAll}

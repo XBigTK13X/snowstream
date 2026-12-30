@@ -82,6 +82,18 @@ export function AppContextProvider(props) {
                     func: false
                 })
             }
+            else if (item.model_kind === 'show_movie_season') {
+                navPush({
+                    path: routes.episodeList,
+                    params: {
+                        shelfId: item.shelf_id,
+                        showId: item.show_id,
+                        showName: item.show_name,
+                        seasonKind: 'movies'
+                    },
+                    func: false
+                })
+            }
             else if (item.model_kind === 'show_episode') {
                 navPush({
                     path: routes.episodeDetails,
