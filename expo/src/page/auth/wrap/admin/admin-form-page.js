@@ -75,13 +75,14 @@ export default function AdminFormPage(props) {
             apiForm.id = form.id
         }
         setSaveError(null)
-        props.saveItem(apiClient, apiForm)
+        Promise.resolve()
+            .then(() => props.saveItem(apiClient, apiForm))
             .then(() => {
                 setSaveMessage('Save Complete')
             })
             .catch(err => {
                 if (err) {
-                    setSaveError(C.Snow.stringifySafe(err))
+                    setSaveError(err.message || C.Snow.stringifySafe(err))
                 }
             })
     }
@@ -144,21 +145,25 @@ export default function AdminFormPage(props) {
     }
 
     const renderItem = (item) => {
+        if (item.visible && !item.visible(form)) {
+            return null
+        }
+        const note = typeof item.note === 'function' ? item.note(form) : item.note
         if (!item.hasOwnProperty('input') || item.input === 'text') {
             return (
-                <C.SnowGrid itemsPerRow={1}>
+                <C.SnowGrid itemsPerRow={1} key={item.key}>
                     <C.SnowLabel center>{item.label}</C.SnowLabel>
-                    {item.note ? <C.SnowText center>{item.note}</C.SnowText> : null}
+                    {note ? <C.SnowText center>{note}</C.SnowText> : null}
                     <C.SnowInput
                         onValueChange={changeForm(item.key)}
-                        value={form[item.key]}
+                        value={String(form[item.key] ?? '')}
                     />
                 </C.SnowGrid>
             )
         }
         else if (item.input === 'dropdown') {
             return (
-                <C.SnowView>
+                <C.SnowView key={item.key}>
                     <C.SnowLabel center>{item.label}</C.SnowLabel>
                     <C.SnowDropdown
                         options={item.options}

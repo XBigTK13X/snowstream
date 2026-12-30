@@ -555,6 +555,8 @@ class StreamSource(BaseModel):
     def init_on_load(self):
         self.model_kind = 'stream_source'
     __tablename__ = "stream_source"
+    __table_args__ = (sa.CheckConstraint("slots > 0", name="stream_source_slots_positive"),)
+    slots = sa.Column(sa.Integer, nullable=True)
     kind = sa.Column(sa.Text)
     name = sa.Column(sa.Text, unique=True)
     url = sa.Column(sa.Text, unique=True)

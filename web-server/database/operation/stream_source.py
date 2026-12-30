@@ -24,7 +24,9 @@ def get_stream_source_list(
             query = query.options(
                 dbi.orm.joinedload(dbi.dm.StreamSource.streamables)
                 .joinedload(dbi.dm.Streamable.channel)
-                .joinedload(dbi.dm.Channel.programs)
+                .joinedload(dbi.dm.Channel.programs),
+                dbi.orm.joinedload(dbi.dm.StreamSource.streamables)
+                .joinedload(dbi.dm.Streamable.tags),
             )
         return query.all()
 
@@ -45,7 +47,7 @@ def get_stream_source_by_id(ticket:dbi.dm.Ticket,stream_source_id: int):
             .filter(dbi.dm.StreamSource.id == stream_source_id)
             .first()
         )
-        if not ticket.is_allowed(stream_source_id=stream_source_id):
+        if not stream_source or not ticket.is_allowed(stream_source_id=stream_source_id):
             return None
         filtered = []
         for streamable in stream_source.streamables:
@@ -66,11 +68,14 @@ def upsert_stream_source(ticket:dbi.dm.Ticket, stream_source: am.StreamSource):
         existing_stream_source = get_stream_source_by_id(ticket=ticket,stream_source_id=stream_source.id)
     if not existing_stream_source:
         return create_stream_source(stream_source)
+    values = stream_source.model_dump()
+    if "slots" not in stream_source.model_fields_set:
+        values.pop("slots")
     with dbi.session() as db:
         existing_stream_source = (
             db.query(dbi.dm.StreamSource)
             .filter(dbi.dm.StreamSource.id == stream_source.id)
-            .update(stream_source.model_dump())
+            .update(values)
         )
         db.commit()
         return existing_stream_source

@@ -2,7 +2,10 @@ from database.operation.db_internal import dbi
 
 def upsert_streamable(stream_source_id: int, url: str, name: str, group: str=None):
     with dbi.session() as db:
-        existing = db.query(dbi.dm.Streamable).filter(dbi.dm.Streamable.url == url).first()
+        existing = db.query(dbi.dm.Streamable).filter(
+            dbi.dm.Streamable.stream_source_id == stream_source_id,
+            dbi.dm.Streamable.url == url,
+        ).first()
         if existing:
             return None
         dbm = dbi.dm.Streamable()
@@ -45,6 +48,7 @@ def get_streamable_list(ticket:dbi.dm.Ticket,stream_source_id:int=None,search_qu
                 dbi.orm.joinedload(dbi.dm.Streamable.stream_source),
                 dbi.orm.joinedload(dbi.dm.Streamable.channel)
                     .joinedload(dbi.dm.Channel.programs),
+                dbi.orm.joinedload(dbi.dm.Streamable.tags),
             )
         )
         if stream_source_id:

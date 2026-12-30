@@ -23,6 +23,8 @@ class DefaultTranscodeDialect:
         return None
 
     def encode(self,codec:str):
+        if codec == 'h265':
+            return '-c:v libx265'
         if codec == 'vp9':
             return f'-c:v libvpx-vp9'
         elif codec == 'opus':

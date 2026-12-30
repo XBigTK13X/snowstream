@@ -1,7 +1,4 @@
-from log import log
 from db import db
-import cache
-from settings import config
 import copy
 
 import message.handler.stream_source.hd_home_run as hhr
@@ -15,34 +12,6 @@ source_handlers = {
     "FrigateNvr": fn.FrigateNvr,
     "TubeArchivist": ta.TubeArchivist,
 }
-
-
-def generate_streamable_m3u(job_id: int):
-    db.op.update_job(job_id=job_id, message="Generating streamable M3U content")
-    stream_sources = db.op.get_stream_source_list(
-        ticket=db.Ticket(ignore_watch_group=True), streamables=True
-    )
-
-    m3u = "#EXTM3U"
-    stream_count = 0
-    channel_count = 0
-    for stream_source in stream_sources:
-        stream_channel_count = 0
-        stream_count += 1
-        for streamable in stream_source.streamables:
-            stream_channel_count += 1
-            channel_count += 1
-            channel_id = f"{stream_count:02}.{stream_channel_count:04}"
-            m3u += f'\n#EXTINF: tvg-id="{streamable.name}" tvg-name="{streamable.name}" tvg-logo="" group-title="{stream_source.name}" channel-id="{channel_id}"'
-            m3u += f"\n{config.web_api_url}/api/streamable/transcode?streamable_id={streamable.id}"
-            m3u += f'\n#EXTINF: tvg-id="{streamable.name} (d)" tvg-name="{streamable.name}" tvg-logo="" group-title="{stream_source.name}" channel-id="{channel_id} (d)"'
-            m3u += f"\n{config.web_api_url}/api/streamable/direct?streamable_id={streamable.id}"
-    m3u += "\n"
-    db.op.update_job(
-        job_id=job_id, message=f"Generated m3u with {channel_count} channels"
-    )
-    db.op.upsert_cached_text(key=cache.key.STREAMABLE_M3U, data=m3u)
-    return True
 
 
 def handle(scope):
@@ -76,6 +45,7 @@ def handle(scope):
                 message=f"Delete all existing streamables for [{stream_source.name}]",
             )
             db.op.delete_streamables_by_stream_source(stream_source_id=stream_source.id)
+            stream_source.streamables = []
         if not handler.download():
             refresh_results[stream_source.url] = False
             continue
@@ -145,7 +115,6 @@ def handle(scope):
 
     db.op.update_job(job_id=scope.job_id, message="Finished refreshing stream sources")
 
-    generate_streamable_m3u(job_id=scope.job_id)
     db.op.update_job(job_id=scope.job_id, message="Finished stream_sources_refresh job")
     for key, val in refresh_results.items():
         if not val:

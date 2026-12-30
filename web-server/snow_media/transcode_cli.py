@@ -33,6 +33,17 @@ class FfmpegCommand:
         return self.command
 
 
+def get_dialect(video_filter_kind):
+    dialects = {
+        "quicksync": QuicksyncTranscodeDialect,
+        "vaapi": VaapiTranscodeDialect,
+        "nvidia": NvidiaTranscodeDialect,
+    }
+    return dialects.get(config.transcode_dialect, DefaultTranscodeDialect)(
+        video_filter_kind=video_filter_kind
+    )
+
+
 def build_command(
     device_profile: str,
     input_url: str,
@@ -50,16 +61,7 @@ def build_command(
 
     safe_input_url = util.safe_media_path(input_url)
 
-    dialect = DefaultTranscodeDialect(video_filter_kind=plan.video_filter_kind)
-    if config.transcode_dialect:
-        if config.transcode_dialect == "quicksync":
-            dialect = QuicksyncTranscodeDialect(
-                video_filter_kind=plan.video_filter_kind
-            )
-        elif config.transcode_dialect == "vaapi":
-            dialect = VaapiTranscodeDialect(video_filter_kind=plan.video_filter_kind)
-        elif config.transcode_dialect == "nvidia":
-            dialect = NvidiaTranscodeDialect(video_filter_kind=plan.video_filter_kind)
+    dialect = get_dialect(plan.video_filter_kind)
 
     streaming_protocol = "tcp"
 

@@ -149,6 +149,7 @@ device_list = [
             "av1": "hard",
             "vp9": "hard",
             "transcode_container": "webm",
+            "transcode_hdr_container": "webm",
             "transcode_video_codec": "vp9",
             "transcode_audio_codec": "opus",
         }

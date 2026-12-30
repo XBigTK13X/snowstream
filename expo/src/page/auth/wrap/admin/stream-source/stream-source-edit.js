@@ -9,25 +9,44 @@ const kinds = [
     'TubeArchivist'
 ]
 
+const isLiveSource = (form) => ['HdHomeRun', 'IptvM3u'].includes(form.kind)
+
 export default function StreamSourceEditPage() {
     return (
         <AdminFormPage
-            kind="Shelf"
+            kind="Stream Source"
             fields={[
                 { label: 'Name', key: 'name' },
                 { label: 'Kind', key: 'kind', input: 'dropdown', options: kinds },
                 { label: 'URL', key: 'url' },
                 { label: 'Username', key: 'username' },
-                { label: 'Password', key: 'password' }
+                { label: 'Password', key: 'password' },
+                {
+                    label: 'Slots',
+                    key: 'slots',
+                    visible: isLiveSource,
+                    note: (form) => form.kind === 'HdHomeRun'
+                        ? 'Leave blank to use the tuner count reported by the device when available.'
+                        : 'Leave blank for no Snowstream limit.'
+                }
             ]}
             loadExisting={(apiClient, routeParams) => {
                 if (!routeParams?.streamSourceId) {
                     return new Promise(resolve => { resolve(null) })
                 }
-                return apiClient.getStreamSource(routeParams?.streamSourceId)
+                return apiClient.getStreamSource(routeParams?.streamSourceId, true)
             }}
             saveItem={(apiClient, form) => {
-                return apiClient.saveStreamSource(form)
+                if (!isLiveSource(form)) {
+                    const { slots, ...source } = form
+                    return apiClient.saveStreamSource(source)
+                }
+                const text = String(form.slots ?? '').trim()
+                const slots = text ? Number(text) : null
+                if (text && (!/^\d+$/.test(text) || slots < 1 || slots > 2147483647)) {
+                    throw new Error('Slots must be a whole number from 1 to 2147483647, or blank.')
+                }
+                return apiClient.saveStreamSource({ ...form, slots })
             }}
             deleteItem={(apiClient, form) => {
                 return apiClient.deleteStreamSource(form.id)

@@ -1,7 +1,7 @@
 from message.handler.stream_source.stream_source_importer import StreamSourceImporter
 from db import db
 import cloudscraper
-from log import log
+import re
 
 class IptvM3u(StreamSourceImporter):
     def __init__(self, scope, stream_source):
@@ -19,33 +19,22 @@ class IptvM3u(StreamSourceImporter):
 
     def parse_watchable_urls(self):
         streams = []
-        stream = {}
-        for line in self.cached_data.split("\n"):
-            if line[0] == "#":
-                if "#EXTINF" in line:
-                    name = line.split('tvg-name="')[1].split('"')[0]
-                    name = name.replace('USA','')
-                    name = name.replace('US:','')
-                    name = name.replace('UKHD:','')
-                    name = name.replace('UK','')
-                    name = name.replace('&amp;','and')
-                    name = name.replace('HD','')
-                    name = name.replace('4K','')
-                    name = name.replace('JNR','Junior')
-                    name = name.replace('Channel','')
-                    name = name.split('(')[0]
-                    name = name.strip().title()
-                    name = name.replace('Gsn','GSN')
-                    name = name.replace('Xd','XD')
-                    name = name.replace('Tv','TV')
-                    name = name.replace('Pbs','PBS')
-                    name = name.replace('Tcm','TCM')
-                    name = name.replace('Hbo','HBO')
-                    stream["name"] = name
-            else:
-                stream["url"] = line
-                streams.append(stream)
-                stream = {}
+        name = None
+        for raw_line in self.cached_data.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("#EXTINF"):
+                match = re.search(r'tvg-name="([^"]*)"', line)
+                name = match.group(1) if match else line.rpartition(",")[2]
+                for token in ("USA", "US:", "UKHD:", "UK", "HD", "4K", "JNR", "Junior", "Channel"):
+                    name = name.replace(token, "")
+                name = name.replace("&amp;", "and").split("(")[0].strip().title()
+                for token in ("Gsn", "Xd", "Tv", "Pbs", "Hbo", "Mlb"):
+                    name = name.replace(token, token.upper())
+            elif not line.startswith("#") and name:
+                streams.append({"name": name, "url": line})
+                name = None
         new_count = 0
         for stream in streams:
             if not any(x.url == stream["url"] for x in self.stream_source.streamables):

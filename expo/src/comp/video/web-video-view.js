@@ -1,6 +1,7 @@
 import React from 'react'
 import { View } from 'react-native'
 import Snow from '@snowsuite/expo-snowui'
+import { followLiveWebm, LiveWebmConnectionError } from '../../player/live-webm'
 
 export default function WebVideoView(props) {
     const {
@@ -14,6 +15,8 @@ export default function WebVideoView(props) {
     const videoUrl = useHubState((state) => state?.videoUrl)
     const isPlaying = useHubState((state) => state?.isPlaying)
     const isVideoViewReady = useHubState((state) => state?.isVideoViewReady)
+    const live = useHubState((state) => state?.live)
+    const mediaTracks = useHubState((state) => state?.mediaTracks)
     const isTranscode = useHubState((state) => state?.isTranscode)
     const isSeekable = useHubState((state) => state?.isSeekable)
     const audioTrackIndex = useHubState((state) => state?.audioTrackIndex)
@@ -23,6 +26,9 @@ export default function WebVideoView(props) {
 
     const [requestTranscode, setRequestTranscode] = React.useState(false)
     const videoRef = React.useRef(null)
+    const liveSelection = React.useRef({ audio: audioTrackIndex })
+    const liveCaptions = React.useRef([])
+    liveSelection.current.audio = audioTrackIndex
     const firstFrameFiredRef = React.useRef(false)
     const lastAppliedSeekRef = React.useRef(seekToSeconds)
 
@@ -39,7 +45,52 @@ export default function WebVideoView(props) {
     }, [videoUrl, isVideoViewReady, emitHubEvent])
 
     React.useEffect(() => {
-        if (!requestTranscode) {
+        if (!live || !videoUrl || !videoRef.current) {
+            return
+        }
+        const video = videoRef.current
+        const controller = new AbortController()
+        const captions = (mediaTracks?.subtitle ?? []).map((track, index) => {
+            const textTrack = video.addTextTrack('subtitles', track.title || track.language || `Subtitles ${index + 1}`, track.language)
+            textTrack.mode = 'hidden'
+            return textTrack
+        })
+        liveCaptions.current = captions
+        const start = () => followLiveWebm(video, videoUrl, liveSelection, captions, controller.signal)
+        start().catch(async (error) => {
+            if (controller.signal.aborted || !(error instanceof LiveWebmConnectionError)) {
+                throw error
+            }
+            await new Promise((resolve) => setTimeout(resolve, 400))
+            if (controller.signal.aborted) {
+                return
+            }
+            for (const track of captions) {
+                for (const cue of Array.from(track.cues ?? [])) {
+                    track.removeCue(cue)
+                }
+            }
+            return start()
+        }).catch((error) => {
+            if (!controller.signal.aborted) {
+                emitHubEvent('player.error', { kind: 'web', message: error.message })
+            }
+        })
+        return () => {
+            controller.abort()
+            captions.forEach((track) => { track.mode = 'disabled' })
+            liveCaptions.current = []
+        }
+    }, [live, videoUrl, mediaTracks, emitHubEvent])
+
+    React.useEffect(() => {
+        liveCaptions.current.forEach((track, index) => {
+            track.mode = index === subtitleTrackIndex ? 'showing' : 'hidden'
+        })
+    }, [live, videoUrl, mediaTracks, subtitleTrackIndex])
+
+    React.useEffect(() => {
+        if (!live && !requestTranscode) {
             if (!isTranscode && (audioTrackIndex > 0 || subtitleTrackIndex > 0)) {
                 setRequestTranscode(true)
                 emitHubEvent('player.error', {
@@ -49,7 +100,7 @@ export default function WebVideoView(props) {
                 })
             }
         }
-    }, [isTranscode, audioTrackIndex, subtitleTrackIndex, requestTranscode, emitHubEvent])
+    }, [live, isTranscode, audioTrackIndex, subtitleTrackIndex, requestTranscode, emitHubEvent])
 
     React.useEffect(() => {
         if (!videoRef.current) {
@@ -64,9 +115,9 @@ export default function WebVideoView(props) {
 
     React.useEffect(() => {
         if (videoRef.current) {
-            videoRef.current.muted = isMuted
+            videoRef.current.muted = isMuted || (live && audioTrackIndex === -1)
         }
-    }, [isMuted])
+    }, [isMuted, live, audioTrackIndex])
 
     React.useEffect(() => {
         if (seekToSeconds == null || isTranscode) {
@@ -86,7 +137,7 @@ export default function WebVideoView(props) {
         }
 
         if (isMuted) {
-            videoRef.current.muted = false
+            videoRef.current.muted = live && audioTrackIndex === -1
             sendHubData({ isMuted: false }, 'player.unmuted')
         }
     }
@@ -133,11 +184,12 @@ export default function WebVideoView(props) {
         <View style={styles.wrapper}>
             <video
                 ref={videoRef}
-                src={safeUrl}
+                key={videoUrl}
+                src={live ? undefined : safeUrl}
                 style={styles.video}
                 playsInline
                 autoPlay
-                muted={isMuted}
+                muted={isMuted || (live && audioTrackIndex === -1)}
                 onClick={handleVideoClick}
                 onLoadedMetadata={() => {
                     if (!isTranscode && seekToSeconds && seekToSeconds > 0 && videoRef.current) {
@@ -157,7 +209,7 @@ export default function WebVideoView(props) {
                         emitHubEvent('player.firstFrame')
                     }
 
-                    if (!isSeekable) {
+                    if (!live && !isSeekable) {
                         sendHubData({ isSeekable: true }, 'player.seekable')
                     }
 
@@ -171,7 +223,7 @@ export default function WebVideoView(props) {
                     })
                 }}
                 onCanPlay={() => {
-                    if (!isSeekable) {
+                    if (!live && !isSeekable) {
                         sendHubData({ isSeekable: true }, 'player.seekable')
                     }
                 }}

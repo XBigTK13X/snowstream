@@ -1,44 +1,56 @@
 import PlayMediaPage from './media'
 
+const playbackPayload = (response) => ({
+    url: response.url,
+    name: response.name,
+    durationSeconds: response.duration_seconds,
+    mpvDecodingMode: response.stream_source.kind === 'FrigateNvr' ? 'no' : null,
+    plan: response.plan,
+    tracks: response.tracks,
+    info: response.info,
+    live: response.live,
+    liveGrant: response.live_grant,
+    audio_index: response.audio_index,
+    subtitle_index: response.subtitle_index
+})
+
+const playbackError = (error) => {
+    const detail = error?.err?.response?.data?.detail
+    if (detail?.code?.startsWith('stream_')) {
+        return { ...detail, terminal: true }
+    }
+    return error
+}
+
 export default function PlayStreamablePage() {
-    const loadVideo = (apiClient, routeParams, deviceProfile) => {
-        return apiClient.getStreamable(routeParams.streamableId, deviceProfile).then((response) => {
-            return {
-                url: response.url,
-                name: response.name,
-                durationSeconds: response.duration_seconds,
-                mpvDecodingMode: response.stream_source.kind === 'FrigateNvr' ? 'no' : null,
-                plan: response.plan,
-                info: response.info
-            }
-        })
+    const loadVideo = async (apiClient, routeParams, deviceProfile, playerKind) => {
+        try {
+            const response = await apiClient.getStreamable(routeParams.streamableId, deviceProfile, playerKind)
+            return playbackPayload(response)
+        } catch (error) {
+            return { error: playbackError(error) }
+        }
     }
 
-    const loadTranscode = (apiClient, routeParams, deviceProfile, progressSeconds, playerKind) => {
-        return apiClient.getStreamable(routeParams.streamableId, deviceProfile)
-            .then((streamable) => {
-                return apiClient.createStreamableTranscodeSession({
-                    streamableId: streamable.id,
-                    deviceProfile: deviceProfile,
-                    playerKind: playerKind
-                })
-                    .then((response) => {
-                        return {
-                            url: response.transcode_url,
-                            name: streamable.name,
-                            durationSeconds: streamable.duration_seconds,
-                            mpvDecodingMode: streamable.stream_source.kind === 'FrigateNvr' ? 'no' : null,
-                            plan: streamable.plan,
-                            info: streamable.info,
-                            transcodeId: response.transcode_session_id
-                        }
-                    })
-                    .catch((err) => {
-                        return {
-                            error: err
-                        }
-                    })
+    const loadTranscode = async (apiClient, routeParams, deviceProfile, progressSeconds, playerKind) => {
+        try {
+            const streamable = await apiClient.getStreamable(routeParams.streamableId, deviceProfile, playerKind, true)
+            const response = await apiClient.createStreamableTranscodeSession({
+                streamableId: streamable.id,
+                deviceProfile,
+                playerKind
             })
+            if (response.live) {
+                return playbackPayload(response)
+            }
+            return {
+                ...playbackPayload(streamable),
+                url: response.transcode_url,
+                transcodeId: response.transcode_session_id
+            }
+        } catch (error) {
+            return { error: playbackError(error) }
+        }
     }
 
     return (

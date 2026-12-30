@@ -15,6 +15,8 @@ export const initialPlayerHubState = {
 
     playerKind: Platform.OS === 'web' ? 'web' : 'mpv',
     isTranscode: false,
+    live: false,
+    liveGrant: null,
     mpvDecodingMode: null,
     isVideoViewReady: false,
     isPlaying: false,

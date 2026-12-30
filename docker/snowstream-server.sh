@@ -7,4 +7,4 @@ rabbitmqctl set_user_tags snowstream administrator
 rabbitmqctl set_permissions -p / snowstream ".*" ".*" ".*"
 
 echo "Launching the web api"
-uv run uvicorn --fd 0 bin.server:app --log-config /app/docker/uvicorn-log.yaml
+uv run uvicorn --timeout-graceful-shutdown 10 --fd 0 bin.server:app --log-config /app/docker/uvicorn-log.yaml

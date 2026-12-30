@@ -30,6 +30,7 @@ export function usePlayerActions() {
     const handlersRef = React.useRef({})
     const logsRef = React.useRef([])
     const activeSessionRef = React.useRef(0)
+    const closingLiveRef = React.useRef(Promise.resolve())
     const playbackSettledRef = React.useRef(false)
     const targetSeekRef = React.useRef(0)
 
@@ -44,6 +45,15 @@ export function usePlayerActions() {
     const closeActiveTranscode = (transcodeId) => {
         if (transcodeId && apiClient) {
             apiClient.closeTranscodeSession(transcodeId)
+        }
+    }
+
+    const closeLivePlayback = (grant) => {
+        if (grant && apiClient) {
+            closingLiveRef.current = Promise.allSettled([
+                closingLiveRef.current,
+                apiClient.closeLiveStream(grant)
+            ])
         }
     }
 
@@ -76,7 +86,7 @@ export function usePlayerActions() {
         playbackSettledRef.current = false
         const currentState = getHubState()
 
-        if (!currentState.isTranscode && navPush) {
+        if (!currentState.live && !error?.terminal && !currentState.isTranscode && navPush) {
             const nextParams = { ...routeParams, transcode: true }
             const nextMessages = [...(currentState.statusMessages || []), 'Direct play failed, switching to transcode...']
             sendHubData({
@@ -91,7 +101,9 @@ export function usePlayerActions() {
             return
         }
 
+        closeLivePlayback(currentState.liveGrant)
         sendHubData({
+            ...(currentState.live ? { videoUrl: null, liveGrant: null, isPlaying: false } : {}),
             playbackFailed: error,
             videoLoading: false,
             playbackSettled: false
@@ -100,13 +112,14 @@ export function usePlayerActions() {
 
     const parseVideoPayload = async (response, sessionId) => {
         if (sessionId !== activeSessionRef.current) {
+            closeLivePlayback(response?.liveGrant)
             return
         }
 
         addLog({
             kind: 'snowstream',
             message: 'video loaded',
-            parseVideoPayload: response
+            parseVideoPayload: response.live ? { name: response.name, plan: response.plan } : response
         })
 
         if (response.error) {
@@ -116,7 +129,7 @@ export function usePlayerActions() {
         const currentState = getHubState()
         let targetUrl = response.url
 
-        if (targetUrl) {
+        if (targetUrl && !response.live) {
             const exists = await util.urlExists(targetUrl, currentState.isTranscode)
             if (sessionId !== activeSessionRef.current) {
                 return
@@ -130,7 +143,7 @@ export function usePlayerActions() {
             }
         }
 
-        let videoFile = targetUrl
+        let videoFile = response.live ? response.name : targetUrl
         if (videoFile.includes('/')) {
             videoFile = videoFile.split('/').at(-1)
         }
@@ -141,12 +154,24 @@ export function usePlayerActions() {
             nextMessages.push(`Resuming from ${util.secondsToTimestamp(currentState.seekToSeconds)}`)
         }
 
+        const playerKind = response.live && currentState.playerKind === 'mpv' && response.plan?.player === 'exo'
+            ? 'exo'
+            : currentState.playerKind
         const patch = {
+            ...(response.live ? {
+                live: true,
+                liveGrant: response.liveGrant,
+                isTranscode: true,
+                isSeekable: false,
+                seekToSeconds: 0,
+                progressSeconds: 0,
+                playerKind
+            } : {}),
             videoUrl: targetUrl,
             videoFile: videoFile,
             videoLoaded: true,
             videoLoading: false,
-            isPlaying: currentState.playerKind !== 'web',
+            isPlaying: playerKind !== 'web',
             videoTitle: response.name || '',
             durationSeconds: response.durationSeconds || 0,
             mediaTracks: response.tracks || null,
@@ -212,9 +237,11 @@ export function usePlayerActions() {
             ? [apiClient, routeParams, clientOptions?.deviceProfile, initialSeekSeconds, playerKind]
             : [apiClient, routeParams, clientOptions?.deviceProfile, playerKind]
 
-        loadHandler(...args)
-            .then((response) => parseVideoPayload(response, currentSession))
-            .catch((error) => onCriticalError(error, currentSession))
+        closingLiveRef.current.then(() => {
+            if (currentSession === activeSessionRef.current) {
+                return loadHandler(...args).then((response) => parseVideoPayload(response, currentSession))
+            }
+        }).catch((error) => onCriticalError(error, currentSession))
     }
 
     const onPauseVideo = () => {
@@ -229,7 +256,7 @@ export function usePlayerActions() {
         if (currentState.completeOnResume) {
             onPlaybackComplete()
         }
-        if (currentState.transcodeOnResume) {
+        if (!currentState.live && currentState.transcodeOnResume) {
             onTranscodeSeek()
         }
     }
@@ -268,6 +295,9 @@ export function usePlayerActions() {
 
     const onProgress = async (nextProgressSeconds, source, nextProgressPercent) => {
         const currentState = getHubState()
+        if (currentState.live) {
+            return
+        }
         let resolvedSeconds = nextProgressSeconds
 
         if (source === 'manual-seek') {
@@ -339,6 +369,9 @@ export function usePlayerActions() {
     const onPlaybackComplete = async () => {
         const currentState = getHubState()
 
+        if (currentState.live) {
+            return onCriticalError({ message: 'The live stream ended.' }, activeSessionRef.current)
+        }
         if (currentState.playbackFailed || !playbackSettledRef.current) {
             return
         }
@@ -429,6 +462,9 @@ export function usePlayerActions() {
 
         if ((eventInfo?.kind === 'exoevent' || eventInfo?.kind === 'mpvevent') && eventInfo?.data) {
             if (eventInfo?.data?.data?.currentTime !== undefined) {
+                if (current.live) {
+                    return
+                }
                 if (!current.isSeekable) {
                     sendHubData({ isSeekable: true }, 'player.seekable')
                 }
@@ -449,13 +485,14 @@ export function usePlayerActions() {
     const onVideoError = (error) => {
         addLog(error)
         const errorCode = error?.error?.code || error?.error?.errorCode
-        if ([4, '4', 24001, '24001', 24003, '24003'].includes(errorCode)) {
+        if (getHubState().live || [4, '4', 24001, '24001', 24003, '24003'].includes(errorCode)) {
             onCriticalError(error, activeSessionRef.current)
         }
     }
 
     const resetPlayer = (overrides = {}) => {
         const currentState = getHubState()
+        closeLivePlayback(currentState?.liveGrant)
         if (currentState?.transcodeId) {
             closeActiveTranscode(currentState.transcodeId)
         }

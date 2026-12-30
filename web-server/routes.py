@@ -7,7 +7,7 @@ import os
 from datetime import datetime, timezone
 
 import httpx
-from fastapi import Response, Request
+from fastapi import HTTPException, Response, Request
 from fastapi import Security
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
@@ -16,6 +16,11 @@ from db import db
 from log import log
 from settings import config
 from snow_media.transcode_sessions import transcode_sessions
+from snow_media.live_http import (
+    allowed_streamable, live_playback, live_source_metadata, live_streamable_metadata, register_live_http,
+)
+from snow_media.live_pipeline import LIVE_KINDS
+from snow_media.live_relay import live_relay
 from typing import Annotated
 import api_models as am
 import message.write
@@ -54,6 +59,7 @@ def get_sonarr_scan_input(body, directory):
 
 
 def register(router):
+    register_live_http(router)
     router = no_auth_required(router)
     return auth_required(router)
 
@@ -69,7 +75,23 @@ def auth_required(router):
     def get_stream_source_list(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
     ):
-        return db.op.get_stream_source_list(ticket=auth_user.ticket)
+        sources = db.op.get_stream_source_list(ticket=auth_user.ticket)
+        return [
+            live_source_metadata(source) if source.kind in LIVE_KINDS else source
+            for source in sources
+        ]
+
+    @router.get("/stream/source/usage", tags=["Stream Source"])
+    def get_stream_source_usage(
+        auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
+    ):
+        if not auth_user.is_admin():
+            raise HTTPException(status_code=403, detail="Administrator access required")
+        return [
+            live_relay.usage(source)
+            for source in db.op.get_stream_source_list(ticket=auth_user.ticket)
+            if source.kind in LIVE_KINDS
+        ]
 
     @router.post("/stream/source", tags=["Stream Source"])
     def save_stream_source(
@@ -78,9 +100,10 @@ def auth_required(router):
     ):
         if not auth_user.is_admin():
             return None
-        return db.op.upsert_stream_source(
-            ticket=auth_user.ticket, stream_source=stream_source
-        )
+        result = db.op.upsert_stream_source(ticket=auth_user.ticket, stream_source=stream_source)
+        if stream_source.id and "slots" in stream_source.model_fields_set:
+            live_relay.update_source(stream_source.id, stream_source.slots)
+        return result
 
     @router.delete("/stream/source/{stream_source_id}", tags=["Stream Source"])
     def delete_stream_source(
@@ -89,12 +112,16 @@ def auth_required(router):
     ):
         if not auth_user.is_admin():
             return None
-        return db.op.delete_stream_source_by_id(stream_source_id=stream_source_id)
+        deleted = db.op.delete_stream_source_by_id(stream_source_id=stream_source_id)
+        if deleted:
+            live_relay.delete_source(stream_source_id)
+        return deleted
 
     @router.get("/stream/source", tags=["Stream Source"])
     def get_stream_source(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
         stream_source_id: int,
+        include_settings: bool = False,
     ):
         if not auth_user.ticket.is_allowed(stream_source_id=stream_source_id):
             return None
@@ -143,7 +170,7 @@ def auth_required(router):
         for streamable in stream_source.streamables:
             if streamable.channel:
                 del streamable.channel.programs
-        if stream_source.kind == "HdHomeRun" or stream_source.kind == "IptvM3u":
+        if stream_source.kind in LIVE_KINDS:
             stream_source.streamables = sorted(
                 stream_source.streamables, key=lambda xx: xx.name
             )
@@ -157,16 +184,37 @@ def auth_required(router):
             if stream_source.groups[0] == "No Group":
                 stream_source.has_groups = False
 
+        if stream_source.kind in LIVE_KINDS:
+            metadata = live_source_metadata(stream_source, include_settings and auth_user.is_admin())
+            streamables = {
+                item.id: live_streamable_metadata(item) for item in stream_source.streamables
+            }
+            return {
+                **metadata,
+                "streamables": list(streamables.values()),
+                "grouped_streamables": {
+                    group: [streamables[item.id] for item in items]
+                    for group, items in stream_source.grouped_streamables.items()
+                },
+                "groups": stream_source.groups,
+                "has_groups": stream_source.has_groups,
+                "has_guide": stream_source.has_guide,
+            }
         return stream_source
 
     @router.get("/streamable", tags=["Stream Source"])
     def get_streamable(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
         streamable_id: int,
-        device_profile: str,
+        device_profile: str = None,
+        player_kind: str = None,
+        metadata_only: bool = False,
     ):
-        streamable = db.op.get_streamable_by_id(streamable_id=streamable_id)
-        log.info(streamable.stream_source.kind)
+        streamable = allowed_streamable(auth_user.ticket, streamable_id)
+        if streamable.stream_source.kind in LIVE_KINDS:
+            if metadata_only:
+                return live_streamable_metadata(streamable)
+            return live_playback(streamable, device_profile, player_kind)
         if streamable.stream_source.kind == "TubeArchivist":
             streamable.info = snow_media.video.get_snowstream_info(streamable.url)[
                 "snowstream_info"
@@ -188,11 +236,13 @@ def auth_required(router):
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])],
         streamable: am.Streamable,
     ):
-        return db.op.update_streamable_display(
+        allowed_streamable(auth_user.ticket, streamable.id)
+        updated = db.op.update_streamable_display(
             streamable_id=streamable.id,
             group_display=streamable.group_display,
             name_display=streamable.name_display,
         )
+        return live_streamable_metadata(updated) if updated.stream_source.kind in LIVE_KINDS else updated
 
     @router.get("/streamable/list", tags=["Channel Guide"])
     def get_streamable_list(
@@ -203,9 +253,13 @@ def auth_required(router):
         )
         streamables = []
         for source in stream_sources:
-            if source.kind == "HdHomeRun" or source.kind == "IptvM3u":
-                streamables += source.streamables
-        streamables = sorted(streamables, key=lambda xx: xx.name)
+            if source.kind in LIVE_KINDS:
+                streamables.extend(
+                    live_streamable_metadata(streamable, source)
+                    for streamable in source.streamables
+                    if auth_user.ticket.is_allowed(tag_provider=streamable.get_tag_ids)
+                )
+        streamables.sort(key=lambda item: item["name"])
         return streamables
 
     @router.get("/channel/guide/source/list", tags=["Channel Guide"])
@@ -244,8 +298,17 @@ def auth_required(router):
         source = db.op.get_channel_guide_source_by_id(
             channel_guide_source_id=channel_guide_source_id
         )
-        if source.channels:
-            source.channels = sorted(source.channels, key=lambda xx: xx.parsed_id)
+        if source and source.channels:
+            live_source_ids = {
+                item.id for item in db.op.get_stream_source_list() if item.kind in LIVE_KINDS
+            }
+            channels = []
+            for channel in sorted(source.channels, key=lambda item: item.parsed_id):
+                if channel.streamable and channel.streamable.stream_source_id in live_source_ids:
+                    channels.append({**vars(channel), "streamable": live_streamable_metadata(channel.streamable)})
+                else:
+                    channels.append(channel)
+            return {**vars(source), "channels": channels}
         return source
 
     @router.post("/channel", tags=["Channel Guide"])
@@ -453,7 +516,14 @@ def auth_required(router):
     def perform_search(
         auth_user: Annotated[am.User, Security(get_current_user, scopes=[])], query: str
     ):
-        return db.op.perform_search(ticket=auth_user.ticket, query=query)
+        results = db.op.perform_search(ticket=auth_user.ticket, query=query)
+        for group in results:
+            if group["kind"] == "streamables":
+                group["items"] = [
+                    live_streamable_metadata(item) if item.stream_source.kind in LIVE_KINDS else item
+                    for item in group["items"]
+                ]
+        return results
 
     @router.get("/tag", tags=["Tag"])
     def get_user(
@@ -912,6 +982,10 @@ def auth_required(router):
         seek_to_seconds: int = None,
         player_kind: str = None,
     ):
+        if streamable_id is not None:
+            streamable = allowed_streamable(auth_user.ticket, streamable_id)
+            if streamable.stream_source.kind in LIVE_KINDS:
+                return live_playback(streamable, device_profile, player_kind, audio_track_index, subtitle_track_index)
         return transcode_sessions.create_session(
             ticket=auth_user.ticket,
             player_kind=player_kind,
@@ -1212,12 +1286,6 @@ def no_auth_required(router):
         results.append(admin)
 
         return results
-
-    @router.get(
-        "/streamable.m3u", response_class=PlainTextResponse, tags=["Unauthed Video"]
-    )
-    def get_streamable_m3u():
-        return db.op.get_cached_text_by_key(key=cache.key.STREAMABLE_M3U)
 
     @router.get(
         "/streamable.xml", response_class=PlainTextResponse, tags=["Unauthed Video"]

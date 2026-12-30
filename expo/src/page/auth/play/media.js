@@ -24,7 +24,7 @@ export function PlayMediaPage(props) {
     const propsRef = React.useRef(props)
     propsRef.current = props
 
-    const mediaId = currentRoute?.routeParams?.id || currentRoute?.routeParams?.videoId
+    const mediaId = currentRoute?.routeParams?.id || currentRoute?.routeParams?.videoId || currentRoute?.routeParams?.streamableId
 
     React.useEffect(() => {
         return () => {
@@ -55,7 +55,7 @@ export function PlayMediaPage(props) {
         return (
             <C.FillView>
                 <C.SnowHeader center>Unable to play the video.</C.SnowHeader>
-                <C.SnowText>Error: {Snow.stringifySafe(playbackFailed)}</C.SnowText>
+                <C.SnowText>{playbackFailed.message || Snow.stringifySafe(playbackFailed)}</C.SnowText>
             </C.FillView>
         )
     }

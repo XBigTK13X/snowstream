@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from contextlib import asynccontextmanager
 
 import auth
 import routes
@@ -13,12 +14,22 @@ from settings import config
 config.validate(log)
 
 from snow_media.transcode_sessions import transcode_sessions
+from snow_media.live_relay import live_relay
 
 transcode_sessions.cleanup()
 
 transcode_sessions.register_cleanup()
 
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        yield
+    finally:
+        live_relay.cleanup()
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="snowstream",
     version=f"{config.server_version}",
     swagger_ui_parameters={

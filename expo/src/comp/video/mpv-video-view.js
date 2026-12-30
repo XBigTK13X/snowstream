@@ -18,6 +18,7 @@ export default function MpvVideoView(props) {
     const isVideoViewReady = useHubState((state) => state?.isVideoViewReady)
     const isTranscode = useHubState((state) => state?.isTranscode)
     const isSeekable = useHubState((state) => state?.isSeekable)
+    const live = useHubState((state) => state?.live)
     const seekToSeconds = useHubState((state) => state?.seekToSeconds)
     const videoWidthState = useHubState((state) => state?.videoWidth)
     const videoHeightState = useHubState((state) => state?.videoHeight)
@@ -196,7 +197,7 @@ export default function MpvVideoView(props) {
             onLibmpvLog={logHandler}
             selectedAudioTrack={audioTrackIndex}
             selectedSubtitleTrack={subtitleTrackIndex}
-            seekToSeconds={seekToSeconds}
+            seekToSeconds={live ? undefined : seekToSeconds}
         />
     )
 }

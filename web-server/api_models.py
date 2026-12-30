@@ -65,6 +65,7 @@ class StreamSource(BaseModel):
     name: str
     username: str | None = None
     password: str | None = None
+    slots: int | None
 
 
 class Streamable(BaseModel):

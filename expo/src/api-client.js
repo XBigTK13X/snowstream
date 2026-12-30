@@ -82,7 +82,7 @@ export class ApiClient {
             .catch((err) => {
                 this.handleError(err)
                 if (silent === false) {
-                    throw { err, url, payload }
+                    throw { err, url }
                 }
             })
     }
@@ -221,8 +221,20 @@ export class ApiClient {
         return this.get(`/stream/source/list`)
     }
 
-    getStreamSource = (streamSourceId) => {
-        return this.get('/stream/source', { stream_source_id: streamSourceId })
+    getStreamSourceUsage = async () => {
+        try {
+            const response = await this.httpClient.get('/stream/source/usage', { timeout: 4000 })
+            return response.data
+        } catch (error) {
+            if (error.response?.status === 401) {
+                this.handleError(error)
+            }
+            return null
+        }
+    }
+
+    getStreamSource = (streamSourceId, includeSettings = false) => {
+        return this.get('/stream/source', { stream_source_id: streamSourceId, include_settings: includeSettings })
     }
 
     saveStreamSource = (payload) => {
@@ -270,11 +282,13 @@ export class ApiClient {
         return this.delete(`/channel/guide/source/${channel_guide_source_id}`)
     }
 
-    getStreamable = (streamableId, deviceProfile) => {
+    getStreamable = (streamableId, deviceProfile, playerKind, metadataOnly = false) => {
         return this.get('/streamable', {
             streamable_id: streamableId,
-            device_profile: deviceProfile
-        })
+            device_profile: deviceProfile,
+            player_kind: playerKind,
+            metadata_only: metadataOnly
+        }, false)
     }
 
     getStreamableList = () => {
@@ -399,7 +413,11 @@ export class ApiClient {
         if (payload.seekToSeconds) {
             requestUrl += `&seek_to_seconds=${Math.floor(payload.seekToSeconds)}`
         }
-        return this.post(requestUrl)
+        return this.post(requestUrl, null, false)
+    }
+
+    closeLiveStream = (grant) => {
+        return this.delete(`/live/stream?grant=${encodeURIComponent(grant)}`)
     }
 
     closeTranscodeSession = (transcodeId) => {

@@ -29,6 +29,7 @@ export default function ExoVideoView(props) {
     const isVideoViewReady = useHubState((state) => state?.isVideoViewReady)
     const isTranscode = useHubState((state) => state?.isTranscode)
     const isSeekable = useHubState((state) => state?.isSeekable)
+    const live = useHubState((state) => state?.live)
     const seekToSeconds = useHubState((state) => state?.seekToSeconds)
     const videoWidthState = useHubState((state) => state?.videoWidth)
     const videoHeightState = useHubState((state) => state?.videoHeight)
@@ -182,7 +183,7 @@ export default function ExoVideoView(props) {
             surfaceHeight={resolvedHeight}
             selectedAudioTrack={audioTrackIndex ?? 0}
             selectedSubtitleTrack={subtitleTrackIndex ?? 0}
-            seekToSeconds={seekToSeconds ?? 0}
+            seekToSeconds={live ? undefined : (seekToSeconds ?? 0)}
             onExoPlayerEvent={eventHandler}
             onExoPlayerLog={logHandler}
         />

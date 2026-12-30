@@ -6,17 +6,34 @@ export default function AdminListPage(props) {
     const [items, setItems] = C.React.useState(null)
 
     C.React.useEffect(() => {
-        props.loadItems(apiClient).then((response) => {
-            setItems(response)
-        })
-    }, [])
+        let mounted = true
+        let timer
+        const refresh = async () => {
+            try {
+                const response = await props.loadItems(apiClient)
+                if (mounted) {
+                    setItems(response ?? [])
+                }
+            } finally {
+                if (mounted && props.refreshInterval) {
+                    timer = setTimeout(refresh, props.refreshInterval)
+                }
+            }
+        }
+        refresh()
+        return () => {
+            mounted = false
+            clearTimeout(timer)
+        }
+    }, [apiClient, props.refreshInterval])
 
     if (items === null) {
         return <C.SnowText>Loading {props.kind}s...</C.SnowText>
     }
 
     const renderItem = (item, itemIndex) => {
-        return (
+        const detail = props.itemDetail?.(item)
+        const button = (
             <C.SnowTextButton
                 title={props.itemTitle ? props.itemTitle(item) : item.name}
                 onPress={navPush({
@@ -25,6 +42,12 @@ export default function AdminListPage(props) {
                 })}
             />
         )
+        return detail ? (
+            <C.SnowView>
+                {button}
+                <C.SnowText center>{detail}</C.SnowText>
+            </C.SnowView>
+        ) : button
     }
 
     return (
