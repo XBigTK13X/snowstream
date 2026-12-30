@@ -59,6 +59,8 @@ export SNOWSTREAM_WEB_API_URL="http://<your-dev-machine-ip>:8000"
 
 Use the `script/dev-docker-services.sh` bash script to launch a dockerized version of the app. This is used for postgres, rabbit, and any other services required to run snowstream.
 
+After restoring a database backup or pulling new migrations, run `uv run alembic upgrade head` from `web-server` before starting the local API. Make sure `web-server/alembic.ini` points to the local database used by the API.
+
 Note that network shares do not mount properly inside docker. If you want media files to develop against, then put them in a path on your local machine under `.web-media/shows` or `.web-media/movies` from the repo root.
 
 Run `script/dev-run-all.sh` to launch the dev/debug versions of the app.

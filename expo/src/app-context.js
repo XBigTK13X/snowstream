@@ -191,15 +191,11 @@ export function AppContextProvider(props) {
             }).then(() => {
                 return Snow.saveData(CONST.storageKey.isAdmin, null)
             }).then(() => {
-                return new Promise(resolve => {
-                    if (removeApiUrl) {
-                        return Snow.saveData(CONST.storageKey.webApiUrl, null).then(() => {
-                            setApiClient(null)
-                            return resolve()
-                        })
-                    }
-                    return resolve()
-                })
+                if (removeApiUrl === true) {
+                    return setWebApiUrl(null).then(() => {
+                        setApiError(null)
+                    })
+                }
             })
             .then(() => {
                 return navReset()

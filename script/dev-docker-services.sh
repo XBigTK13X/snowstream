@@ -64,3 +64,5 @@ until docker logs snowstream 2>&1 | grep -q "$target_phrase"; do
 done
 
 echo "DB is online"
+
+fl db db_migrate
