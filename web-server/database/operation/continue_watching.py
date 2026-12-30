@@ -52,10 +52,12 @@ def get_continue_watching_list(ticket: dbi.Ticket):
             show_dedupe = {}
             delete_progress = []
             for progress in episodes_in_progress:
-                if progress.show_episode.season.show.id in show_dedupe:
+                episode = progress.show_episode
+                if episode.season.season_order_counter == 0:
+                    continue
+                if episode.season.show.id in show_dedupe:
                     delete_progress.append(progress.id)
                     continue
-                episode = progress.show_episode
                 episode.progress_at = progress.updated_at
                 skip_episode[episode.season.show.id] = True
                 show = episode.season.show
@@ -108,11 +110,10 @@ def get_continue_watching_list(ticket: dbi.Ticket):
                 unwatched_episodes = db_episode.get_show_episode_list(
                     ticket=ticket,
                     shelf_id=shelf.id,
-                    include_specials=True,
+                    include_specials=False,
                     only_unwatched=True,
                     first_per_show=True,
                     load_episode_files=False,
-                    bump_specials=True,
                 )
                 for episode in unwatched_episodes:
                     if episode.season.show.id in skip_episode:
@@ -126,9 +127,6 @@ def get_continue_watching_list(ticket: dbi.Ticket):
                                 new_episodes.append(episode)
                             else:
                                 new_seasons.append(episode)
-                    else:
-                        # This is a Season 0 / Specials episode
-                        new_episodes.append(episode)
 
         if new_episodes:
             results.append(
