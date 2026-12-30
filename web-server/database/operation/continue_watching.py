@@ -6,6 +6,12 @@ import database.operation.movie as db_movie
 import database.operation.show_episode as db_episode
 
 
+def movie_placement(movie):
+    if movie.after_season is None or movie.after_episode is None:
+        return (float("inf"), float("inf"))
+    return (movie.after_season, movie.after_episode)
+
+
 def get_continue_watching_list(ticket: dbi.Ticket):
     with dbi.session() as db:
         results = []
@@ -96,17 +102,14 @@ def get_continue_watching_list(ticket: dbi.Ticket):
                     continue
                 unwatched_movies += [xx for xx in movies if not xx.id in skip_movie]
             if shelf.kind == "Shows":
-                first_lookup = {}
                 first_episodes = db_episode.get_show_episode_list(
                     ticket=ticket,
                     shelf_id=shelf.id,
                     include_specials=False,
                     first_per_show=True,
                     load_episode_files=False,
+                    only_with_video=True,
                 )
-                for episode in first_episodes:
-                    first_lookup[episode.season.show.id] = episode
-
                 unwatched_episodes = db_episode.get_show_episode_list(
                     ticket=ticket,
                     shelf_id=shelf.id,
@@ -114,19 +117,45 @@ def get_continue_watching_list(ticket: dbi.Ticket):
                     only_unwatched=True,
                     first_per_show=True,
                     load_episode_files=False,
+                    only_with_video=True,
                 )
-                for episode in unwatched_episodes:
-                    if episode.season.show.id in skip_episode:
-                        continue
-                    if episode.season.show.id in first_lookup:
-                        first_episode = first_lookup[episode.season.show.id]
-                        if first_episode.id == episode.id:
-                            new_shows.append(episode)
-                        else:
-                            if episode.episode_order_counter > 1:
-                                new_episodes.append(episode)
+                next_episode_by_show = {
+                    episode.season.show.id: episode for episode in unwatched_episodes
+                }
+                show_movies = db_movie.get_movie_list(
+                    ticket=ticket,
+                    shelf_id=shelf.id,
+                    only_show_movies=True,
+                    only_unwatched=True,
+                    load_files=False,
+                )
+                next_movie_by_show = {}
+                for movie in sorted(show_movies, key=movie_placement):
+                    next_movie_by_show.setdefault(movie.show_id, movie)
+
+                for first_episode in first_episodes:
+                    show_id = first_episode.season.show.id
+                    episode = next_episode_by_show.get(show_id)
+                    movie = next_movie_by_show.get(show_id)
+                    if movie and (
+                        not episode or movie_placement(movie) < (
+                            episode.season.season_order_counter, episode.episode_order_counter,
+                        )
+                    ):
+                        if movie.id not in skip_movie:
+                            if movie.after_season is None or movie.after_episode is None:
+                                new_seasons.append(movie)
                             else:
-                                new_seasons.append(episode)
+                                new_episodes.append(movie)
+                        continue
+                    if not episode or show_id in skip_episode:
+                        continue
+                    if first_episode.id == episode.id:
+                        new_shows.append(episode)
+                    elif episode.episode_order_counter > 1:
+                        new_episodes.append(episode)
+                    else:
+                        new_seasons.append(episode)
 
         if new_episodes:
             results.append(

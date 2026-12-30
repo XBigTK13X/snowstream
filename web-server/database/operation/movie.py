@@ -171,6 +171,7 @@ def sql_row_to_api_result(row, load_files, watch_group):
     movie = dbi.dm.Stub()
     movie.model_kind = "movie"
     movie.id = row.movie_id
+    movie.show_id = row.show_id
     movie.name = row.movie_name
     movie.created_at = row.movie_created_at
     movie.after_season = row.after_season
@@ -276,6 +277,7 @@ def get_movie_list(
     only_watched: bool = None,
     only_unwatched: bool = None,
     show_id: int = None,
+    only_show_movies: bool = False,
 ):
     if shelf_id != None and not ticket.is_allowed(shelf_id=shelf_id):
         return []
@@ -289,6 +291,7 @@ def get_movie_list(
         select
 
         movie.id as movie_id,
+        movie.show_id,
         movie.name as movie_name,
         movie.created_at as movie_created_at,
         movie.after_season,
@@ -363,7 +366,9 @@ def get_movie_list(
         left join movie_tag as mt on mt.movie_id = movie.id
         left join tag as tag on tag.id = mt.tag_id
         where 1=1
-            {"and movie.show_id = :show_id and exists (select 1 from movie_video_file where movie_id = movie.id)" if show_id is not None else ""}
+        {"and movie.show_id = :show_id" if show_id is not None else ""}
+        {"and movie.show_id is not null" if only_show_movies else ""}
+        {"and exists (select 1 from movie_video_file where movie_id = movie.id)" if only_show_movies or show_id is not None else ""}
             {f" and watched.id is null" if only_unwatched and watch_group else ""}
             {f" and watched.id is not null" if only_watched and watch_group else ""}
         group by

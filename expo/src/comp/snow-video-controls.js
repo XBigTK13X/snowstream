@@ -97,6 +97,7 @@ export default function SnowVideoControls(props) {
                     focusKey="seekbar"
                     width={SnowStyle.isPortrait ? 350 : 750}
                     debounce={true}
+                    smallStep={0.001}
                     percent={activePercent}
                     onValueChange={onPercentChange}
                 />

@@ -206,6 +206,7 @@ def get_show_episode_list(
     trim_episode_files: bool = False,
     show_playlisted: bool = True,
     bump_specials: bool = False,
+    only_with_video: bool = False,
 ):
     if first_per_show and first_per_season:
         dbi.log.error(
@@ -376,6 +377,7 @@ def get_show_episode_list(
         }
 
         where 1=1
+        {"and exists (select 1 from show_episode_video_file where show_episode_id = episode.id)" if only_with_video else ""}
         {f" and watched.id is null" if only_unwatched and watch_group else ""}
         {f" and watched.id is not null" if only_watched and watch_group else ""}
         group by
