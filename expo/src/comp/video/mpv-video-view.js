@@ -4,6 +4,8 @@ import Snow from '@snowsuite/expo-snowui'
 import CONST from '../../constant'
 import { useAppContext } from '../../app-context'
 
+const END_WINDOW_SECONDS = 5
+
 export default function MpvVideoView(props) {
     const {
         sendHubData,
@@ -19,6 +21,7 @@ export default function MpvVideoView(props) {
     const isTranscode = useHubState((state) => state?.isTranscode)
     const isSeekable = useHubState((state) => state?.isSeekable)
     const live = useHubState((state) => state?.live)
+    const durationSeconds = useHubState((state) => state?.durationSeconds)
     const seekToSeconds = useHubState((state) => state?.seekToSeconds)
     const videoWidthState = useHubState((state) => state?.videoWidth)
     const videoHeightState = useHubState((state) => state?.videoHeight)
@@ -35,10 +38,16 @@ export default function MpvVideoView(props) {
     const firstFrameFiredRef = React.useRef(false)
     const initialPosRef = React.useRef(null)
     const lastAppliedSeekRef = React.useRef(seekToSeconds)
+    const atEndRef = React.useRef(false)
+    const leavingEndRef = React.useRef(false)
+
+    const isNearEnd = (seconds) => durationSeconds > 0 && seconds >= durationSeconds - END_WINDOW_SECONDS
 
     React.useEffect(() => {
         firstFrameFiredRef.current = false
         initialPosRef.current = null
+        atEndRef.current = false
+        leavingEndRef.current = false
         lastAppliedSeekRef.current = seekToSeconds
     }, [videoUrl])
 
@@ -62,6 +71,9 @@ export default function MpvVideoView(props) {
         }
         if (seekToSeconds !== lastAppliedSeekRef.current) {
             lastAppliedSeekRef.current = seekToSeconds
+            atEndRef.current = isNearEnd(seekToSeconds)
+            // Positions from before the seek can still arrive, ignore them until playback has left the end
+            leavingEndRef.current = !atEndRef.current
             if (forwardRef.current?.runCommand) {
                 forwardRef.current.runCommand(`seek|${seekToSeconds}|absolute`).catch(() => { })
             }
@@ -130,6 +142,11 @@ export default function MpvVideoView(props) {
             if (isTranscode) {
                 adjustedSeconds += seekToSeconds ?? 0
             }
+            const nearEnd = isNearEnd(adjustedSeconds)
+            if (!nearEnd) {
+                leavingEndRef.current = false
+            }
+            atEndRef.current = nearEnd && !leavingEndRef.current
             emitHubEvent('player.progress', {
                 seconds: adjustedSeconds,
                 source: 'player-event'
@@ -140,7 +157,10 @@ export default function MpvVideoView(props) {
             emitHubEvent('player.log', { kind: 'mpvevent', libmpvEvent })
         }
 
-        if (libmpvEvent.property === 'eof-reached' && libmpvEvent.value === true) {
+        // expo-libmpv always reports eof-reached as false, and also sends it while loading and seeking.
+        // Only the playback position can tell those apart from the real end of the file.
+        const reachedEnd = libmpvEvent.value === true || (!live && firstFrameFiredRef.current && atEndRef.current)
+        if (libmpvEvent.property === 'eof-reached' && reachedEnd) {
             emitHubEvent('player.update', {
                 kind: 'mpvevent',
                 data: {
